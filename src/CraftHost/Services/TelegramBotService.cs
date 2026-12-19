@@ -76,6 +76,7 @@ public sealed partial class TelegramBotService : IDisposable
         _server.ProcessExited += OnServerProcessExited;
         _server.PlayerJoined += OnPlayerJoined;
         _server.PlayerLeft += OnPlayerLeft;
+        _server.LogReceived += OnServerLogReceived;
         _backupService.BackupCreated += OnBackupCreated;
         _monitor.SnapshotUpdated += OnSnapshotUpdated;
     }
@@ -175,6 +176,8 @@ public sealed partial class TelegramBotService : IDisposable
                 SetStatus(BotStatus.Running, $"@{me.Username} на связи");
                 Log($"Бот @{me.Username} подключён и ожидает команды.");
                 _appLog.Write($"Telegram-бот @{me.Username} подключён.");
+                try { await SetCommandsAsync(token, ct).ConfigureAwait(false); }
+                catch (Exception ex) { Log("Не удалось обновить список команд Telegram: " + Friendly(ex, token)); }
             }
             catch (OperationCanceledException)
             {
@@ -296,14 +299,12 @@ public sealed partial class TelegramBotService : IDisposable
         string text = (textEl.GetString() ?? "").Trim();
         if (text.Length == 0) return;
 
+        bool isAdmin = IsAdmin(fromId);
+
+        // Кнопки постоянной клавиатуры внизу экрана приходят как обычный текст.
         if (!text.StartsWith('/'))
         {
-            if (!IsAdmin(fromId))
-            {
-                await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false);
-                return;
-            }
-            await SendMenuAsync(token, chatId, ct).ConfigureAwait(false);
+            await HandleTextButtonAsync(token, chatId, fromId, text, ct).ConfigureAwait(false);
             return;
         }
 
@@ -316,12 +317,47 @@ public sealed partial class TelegramBotService : IDisposable
         if (command == "/id")
         {
             await SendMessageAsync(token, chatId,
-                $"🆔 Ваш Telegram ID: <code>{fromId}</code>\nID этого чата: <code>{chatId}</code>\n\nДобавьте ID в приложении CraftHost → «Telegram-бот» → «ID администраторов».",
+                $"🆔 Ваш Telegram ID: <code>{fromId}</code>\nID этого чата: <code>{chatId}</code>\n\n" +
+                "Передайте ID администратору сервера, чтобы получать уведомления.",
                 null, ct).ConfigureAwait(false);
             return;
         }
 
-        if (!IsAdmin(fromId))
+        // Публичные команды: доступны всем, но обычные пользователи видят только публичную информацию.
+        switch (command)
+        {
+            case "/start":
+            case "/menu":
+                if (isAdmin) await SendMenuAsync(token, chatId, ct).ConfigureAwait(false);
+                else await SendUserMenuAsync(token, chatId, ct).ConfigureAwait(false);
+                return;
+            case "/help":
+                await SendMessageAsync(token, chatId, BuildHelpText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "/status":
+                await SendMessageAsync(token, chatId,
+                    await BuildStatusTextAsync(ct, isAdmin).ConfigureAwait(false) + (isAdmin ? "\n\nВыберите действие:" : ""),
+                    isAdmin ? ServerControlKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "/players":
+                await SendMessageAsync(token, chatId, await BuildPlayersTextAsync(ct).ConfigureAwait(false),
+                    isAdmin ? BuildPlayersAdminKeyboard(await GetOnlinePlayerNamesAsync(ct).ConfigureAwait(false)) : UserNavKeyboard("u:players"), ct).ConfigureAwait(false);
+                return;
+            case "/address":
+            case "/addresses":
+            case "/ip":
+                await SendMessageAsync(token, chatId, BuildAddressesText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "/world":
+                await SendMessageAsync(token, chatId, BuildWorldText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "/info":
+            case "/about":
+                await SendMessageAsync(token, chatId, BuildInfoText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+        }
+
+        if (!isAdmin)
         {
             await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false);
             return;
@@ -329,22 +365,11 @@ public sealed partial class TelegramBotService : IDisposable
 
         switch (command)
         {
-            case "/start":
-            case "/menu":
-                await SendMenuAsync(token, chatId, ct).ConfigureAwait(false);
-                break;
             case "/help":
-                await SendMessageAsync(token, chatId, BuildHelpText(), NavKeyboard(), ct).ConfigureAwait(false);
-                break;
-            case "/status":
-                await SendMessageAsync(token, chatId, await BuildStatusTextAsync(ct).ConfigureAwait(false) + "\n\nВыберите действие:", ServerControlKeyboard(), ct).ConfigureAwait(false);
                 break;
             case "/resources":
             case "/health":
                 await SendMessageAsync(token, chatId, BuildResourcesText(), MonitorKeyboard(), ct).ConfigureAwait(false);
-                break;
-            case "/players":
-                await SendMessageAsync(token, chatId, await BuildPlayersTextAsync(ct).ConfigureAwait(false), PlayersKeyboard(), ct).ConfigureAwait(false);
                 break;
             case "/logs":
             {
@@ -370,18 +395,6 @@ public sealed partial class TelegramBotService : IDisposable
             case "/restart":
                 await HandleRestartAsync(token, chatId, ct).ConfigureAwait(false);
                 break;
-            case "/address":
-            case "/addresses":
-            case "/ip":
-                await SendMessageAsync(token, chatId, BuildAddressesText(), NavKeyboard(), ct).ConfigureAwait(false);
-                break;
-            case "/world":
-                await SendMessageAsync(token, chatId, BuildWorldText(), NavKeyboard(), ct).ConfigureAwait(false);
-                break;
-            case "/info":
-            case "/about":
-                await SendMessageAsync(token, chatId, BuildInfoText(), NavKeyboard(), ct).ConfigureAwait(false);
-                break;
             case "/console":
                 await SendMessageAsync(token, chatId, BuildConsoleText(), ConsoleKeyboard(), ct).ConfigureAwait(false);
                 break;
@@ -392,8 +405,61 @@ public sealed partial class TelegramBotService : IDisposable
             case "/broadcast":
                 await HandleSayAsync(token, chatId, arguments, ct).ConfigureAwait(false);
                 break;
+            case "/notify":
+            case "/announce":
+                await HandleNotifyAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
             case "/cmd":
                 await HandleConsoleCommandAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/save":
+                await HandleConsoleCommandAsync(token, chatId, "save-all", ct).ConfigureAwait(false);
+                break;
+            case "/kick":
+                await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Kick, ct).ConfigureAwait(false);
+                break;
+            case "/ban":
+                await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Ban, ct).ConfigureAwait(false);
+                break;
+            case "/pardon":
+            case "/unban":
+                await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Pardon, ct).ConfigureAwait(false);
+                break;
+            case "/op":
+                await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Op, ct).ConfigureAwait(false);
+                break;
+            case "/deop":
+                await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Deop, ct).ConfigureAwait(false);
+                break;
+            case "/whitelist":
+            case "/wl":
+                await HandleWhitelistAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/gamemode":
+            case "/gm":
+                await HandleGameModeAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/give":
+                await HandleGiveAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/time":
+                await HandleTimeAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/weather":
+                await HandleWeatherAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/tp":
+            case "/teleport":
+                await HandleTeleportAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/msg":
+            case "/tell":
+            case "/w":
+                await HandleMsgAsync(token, chatId, arguments, ct).ConfigureAwait(false);
+                break;
+            case "/list":
+                await SendMessageAsync(token, chatId, await BuildPlayersTextAsync(ct).ConfigureAwait(false),
+                    BuildPlayersAdminKeyboard(await GetOnlinePlayerNamesAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
                 break;
             default:
                 await SendMessageAsync(token, chatId,
@@ -423,13 +489,15 @@ public sealed partial class TelegramBotService : IDisposable
 
         await AnswerCallbackAsync(token, callbackId, "", ct).ConfigureAwait(false);
 
-        if (!IsAdmin(fromId))
+        bool isAdmin = IsAdmin(fromId);
+        // Обычным пользователям доступны только публичные экраны с префиксом "u:".
+        if (!isAdmin && !data.StartsWith("u:", StringComparison.Ordinal))
         {
-            await SendMessageAsync(token, chatId, "⛔ Недостаточно прав. Панель доступна только администраторам.", null, ct).ConfigureAwait(false);
+            await SendMessageAsync(token, chatId, "⛔ Недостаточно прав. Этот раздел доступен только администраторам.", null, ct).ConfigureAwait(false);
             return;
         }
 
-        await HandleCallbackDataAsync(token, chatId, messageId, data, ct).ConfigureAwait(false);
+        await HandleCallbackDataAsync(token, chatId, messageId, data, isAdmin, ct).ConfigureAwait(false);
     }
 
     private async Task HandleStartAsync(string token, long chatId, CancellationToken ct)
@@ -620,12 +688,19 @@ public sealed partial class TelegramBotService : IDisposable
     private async Task SendMenuAsync(string token, long chatId, CancellationToken ct)
     {
         await SendMessageAsync(token, chatId, await BuildMainMenuTextAsync(ct).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
+        await SendReplyKeyboardAsync(token, chatId, isAdmin: true, ct).ConfigureAwait(false);
+    }
+
+    private async Task SendUserMenuAsync(string token, long chatId, CancellationToken ct)
+    {
+        await SendMessageAsync(token, chatId, await BuildUserMenuTextAsync(ct).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
+        await SendReplyKeyboardAsync(token, chatId, isAdmin: false, ct).ConfigureAwait(false);
     }
 
     private async Task SendAccessDeniedAsync(string token, long chatId, long fromId, CancellationToken ct)
     {
         await SendMessageAsync(token, chatId,
-            $"⛔ Панель управления доступна только администраторам сервера.\n\nВаш Telegram ID: <code>{fromId}</code>\nПередайте его администратору, чтобы получить доступ.",
+            $"⛔ Это действие доступно только администраторам сервера.\n\nВаш Telegram ID: <code>{fromId}</code>\nПередайте его администратору, чтобы получать уведомления или получить доступ.",
             null, ct).ConfigureAwait(false);
     }
 
@@ -647,7 +722,7 @@ public sealed partial class TelegramBotService : IDisposable
         "/say текст — сообщение в чат сервера\n" +
         "/cmd команда — команда в консоль сервера";
 
-    private async Task<string> BuildStatusTextAsync(CancellationToken ct)
+    private async Task<string> BuildStatusTextAsync(CancellationToken ct, bool forAdmin = true)
     {
         ServerSettings s = _settingsService.Settings.Server;
         ServerStatus status = _server.Status;
@@ -680,7 +755,8 @@ public sealed partial class TelegramBotService : IDisposable
         if (!string.IsNullOrWhiteSpace(hamachi))
             sb.AppendLine($"🟡 <b>Hamachi:</b> <code>{Html(hamachi)}:{s.Port}</code>");
         sb.AppendLine($"🌐 <b>Публичный IP:</b> <code>{Html(publicIp)}:{s.Port}</code>");
-        sb.AppendLine($"🏠 <b>Локальная сеть:</b> <code>{Html(lan)}:{s.Port}</code>");
+        if (forAdmin)
+            sb.AppendLine($"🏠 <b>Локальная сеть:</b> <code>{Html(lan)}:{s.Port}</code>");
 
         if (status is ServerStatus.Running or ServerStatus.Starting)
         {
@@ -711,6 +787,28 @@ public sealed partial class TelegramBotService : IDisposable
         return $"{online}/{max}";
     }
 
+    private async Task<(List<string> Names, int Online, int Max)> GetOnlinePlayersAsync(CancellationToken ct)
+    {
+        ServerSettings s = _settingsService.Settings.Server;
+        if (_server.Status != ServerStatus.Running) return (new List<string>(), 0, s.MaxPlayers);
+
+        // Если состав онлайн уже известен из лога входов/выходов, не ждём пинг сервера.
+        List<string> known = _server.GetPlayerNames().ToList();
+        if (known.Count > 0) return (known, known.Count, s.MaxPlayers);
+
+        ServerPingResult? ping = await new MinecraftPingService().PingAsync("127.0.0.1", s.Port, ct).ConfigureAwait(false);
+        List<string> names = new();
+        foreach (string sample in ping?.SamplePlayers ?? Array.Empty<string>())
+        {
+            if (!names.Contains(sample, StringComparer.OrdinalIgnoreCase)) names.Add(sample);
+        }
+        int online = ping?.OnlinePlayers ?? names.Count;
+        int max = ping is { MaxPlayers: > 0 } ? ping.MaxPlayers : s.MaxPlayers;
+        return (names, online, max);
+    }
+
+    private async Task<List<string>> GetOnlinePlayerNamesAsync(CancellationToken ct) => (await GetOnlinePlayersAsync(ct).ConfigureAwait(false)).Names;
+
     private async Task<string> BuildPlayersTextAsync(CancellationToken ct)
     {
         ServerSettings s = _settingsService.Settings.Server;
@@ -721,15 +819,7 @@ public sealed partial class TelegramBotService : IDisposable
                 : "⚪ Сервер остановлен.";
         }
 
-        ServerPingResult? ping = await new MinecraftPingService().PingAsync("127.0.0.1", s.Port, ct).ConfigureAwait(false);
-        List<string> names = _server.GetPlayerNames().ToList();
-        foreach (string sample in ping?.SamplePlayers ?? Array.Empty<string>())
-        {
-            if (!names.Contains(sample, StringComparer.OrdinalIgnoreCase)) names.Add(sample);
-        }
-
-        int online = ping?.OnlinePlayers ?? names.Count;
-        int max = ping is { MaxPlayers: > 0 } ? ping.MaxPlayers : s.MaxPlayers;
+        (List<string> names, int online, int max) = await GetOnlinePlayersAsync(ct).ConfigureAwait(false);
         var sb = new StringBuilder();
         sb.AppendLine("👥 <b>Игроки онлайн</b>");
         sb.AppendLine();
@@ -953,7 +1043,7 @@ public sealed partial class TelegramBotService : IDisposable
         string text = "🛑 <b>Сервер остановлен</b>\n\n" +
                       $"⏱ <b>Аптайм:</b> {FormatUptime(args.Uptime)}\n" +
                       $"🔚 <b>Код выхода:</b> {args.ExitCode}\n\n" +
-                      "Запустить сервер снова можно кнопкой «Запустить» или командой /startserver.";
+                      "Запустить сервер снова может администратор — из приложения CraftHost или командой в Telegram.";
         await SendToRecipientsAsync(_telegram.BotToken, text).ConfigureAwait(false);
     }
 
@@ -979,11 +1069,12 @@ public sealed partial class TelegramBotService : IDisposable
             sb.AppendLine("<pre>" + Html(tail) + "</pre>");
         }
         sb.AppendLine();
-        sb.Append("Проверьте консоль в CraftHost. Сервер можно перезапустить кнопкой ниже.");
-        await SendToRecipientsAsync(_telegram.BotToken, sb.ToString(), new object[][]
+        sb.Append("Проверьте консоль в CraftHost. Сервер может перезапустить администратор.");
+        await SendToAdminsOnlyAsync(_telegram.BotToken, sb.ToString(), new object[][]
         {
             [Button("🔄 Перезапустить", "restart"), Button("📜 Логи", "logs")]
         }).ConfigureAwait(false);
+        await SendToNonAdminRecipientsAsync(_telegram.BotToken, sb.ToString()).ConfigureAwait(false);
     }
 
     private async Task NotifyPlayerAsync(string player, bool joined)
@@ -1035,9 +1126,10 @@ public sealed partial class TelegramBotService : IDisposable
         return SendToIdsAsync(token, recipients, text, null);
     }
 
-    private async Task SendToIdsAsync(string token, IReadOnlyCollection<long> recipientIds, string text, object[][]? keyboard)
+    private async Task<int> SendToIdsAsync(string token, IReadOnlyCollection<long> recipientIds, string text, object[][]? keyboard)
     {
-        if (string.IsNullOrWhiteSpace(token) || recipientIds.Count == 0) return;
+        if (string.IsNullOrWhiteSpace(token) || recipientIds.Count == 0) return 0;
+        int delivered = 0;
         await _sendLock.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -1046,6 +1138,7 @@ public sealed partial class TelegramBotService : IDisposable
                 try
                 {
                     await SendMessageAsync(token, recipientId, text, keyboard, CancellationToken.None).ConfigureAwait(false);
+                    delivered++;
                 }
                 catch (Exception ex)
                 {
@@ -1057,6 +1150,7 @@ public sealed partial class TelegramBotService : IDisposable
         {
             _sendLock.Release();
         }
+        return delivered;
     }
 
     private async Task SendToRecipientsAsync(string token, string text, object[][]? keyboard = null)
@@ -1083,6 +1177,109 @@ public sealed partial class TelegramBotService : IDisposable
         {
             _sendLock.Release();
         }
+    }
+
+    /// <summary>Ловит строки-маркеры от KubeJS-скрипта команды /admin send и пересылает сообщение администраторам.</summary>
+    private void OnServerLogReceived(LogEntry entry)
+    {
+        if (!_acceptNotifications || !_telegram.Enabled) return;
+        string message = entry.Message ?? "";
+        int index = message.IndexOf(ServerCommandHelper.AdminMessageMarker, StringComparison.Ordinal);
+        if (index < 0) return;
+        string payload = message[(index + ServerCommandHelper.AdminMessageMarker.Length)..].Trim();
+        int separator = payload.IndexOf('|');
+        if (separator <= 0) return;
+        string player = payload[..separator].Trim();
+        string text = payload[(separator + 1)..].Trim();
+        if (player.Length == 0 || text.Length == 0) return;
+        _ = Task.Run(() => NotifyAdminMessageFromPlayerAsync(player, text));
+    }
+
+    private async Task NotifyAdminMessageFromPlayerAsync(string player, string text)
+    {
+        if (!_acceptNotifications || !_telegram.Enabled) return;
+        if (text.Length > 1500) text = text[..1500] + "…";
+        string message =
+            $"📨 <b>Сообщение от игрока</b> <b>{Html(player)}</b>\n\n{Html(text)}\n\n" +
+            $"<i>Ответить в игру: /msg {Html(player)} текст</i>";
+        await SendToAdminsOnlyAsync(_telegram.BotToken, message).ConfigureAwait(false);
+    }
+
+    private async Task SetCommandsAsync(string token, CancellationToken ct)
+    {
+        object[] publicCommands =
+        [
+            Cmd("start", "Главное меню"),
+            Cmd("status", "Статус сервера"),
+            Cmd("players", "Игроки онлайн"),
+            Cmd("addresses", "Адреса для подключения"),
+            Cmd("info", "О сервере"),
+            Cmd("help", "Помощь")
+        ];
+        await CallAsync(token, "setMyCommands", new { commands = publicCommands }, ct).ConfigureAwait(false);
+
+        object[] adminCommands =
+        [
+            Cmd("start", "Главное меню"),
+            Cmd("status", "Статус сервера"),
+            Cmd("players", "Игроки онлайн и управление ими"),
+            Cmd("addresses", "Адреса для подключения"),
+            Cmd("info", "О сервере"),
+            Cmd("startserver", "Запустить сервер"),
+            Cmd("stopserver", "Остановить сервер"),
+            Cmd("restart", "Перезапустить сервер"),
+            Cmd("backup", "Создать резервную копию"),
+            Cmd("backups", "Список резервных копий"),
+            Cmd("logs", "Последние строки лога"),
+            Cmd("resources", "Ресурсы компьютера"),
+            Cmd("console", "Быстрые команды консоли"),
+            Cmd("settings", "Уведомления"),
+            Cmd("say", "Сообщение в игровой чат"),
+            Cmd("notify", "Уведомление всем в Telegram"),
+            Cmd("cmd", "Команда в консоль сервера"),
+            Cmd("kick", "Кикнуть игрока"),
+            Cmd("ban", "Забанить игрока"),
+            Cmd("pardon", "Разбанить игрока"),
+            Cmd("op", "Выдать OP"),
+            Cmd("deop", "Снять OP"),
+            Cmd("whitelist", "Управление whitelist"),
+            Cmd("gamemode", "Сменить режим игры игроку"),
+            Cmd("give", "Выдать предмет игроку"),
+            Cmd("time", "Установить время суток"),
+            Cmd("weather", "Установить погоду"),
+            Cmd("tp", "Телепортировать игрока"),
+            Cmd("msg", "Личное сообщение игроку"),
+            Cmd("help", "Помощь")
+        ];
+        foreach (long adminId in _telegram.AdminIds.Distinct())
+        {
+            await CallAsync(token, "setMyCommands", new
+            {
+                commands = adminCommands,
+                scope = new { type = "chat", chat_id = adminId }
+            }, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static object Cmd(string command, string description) => new { command, description };
+
+    private async Task SendReplyKeyboardAsync(string token, long chatId, bool isAdmin, CancellationToken ct)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["chat_id"] = chatId,
+            ["text"] = isAdmin
+                ? "⌨️ Кнопки управления закреплены внизу экрана — ими можно пользоваться вместо команд."
+                : "⌨️ Кнопки меню закреплены внизу экрана.",
+            ["reply_markup"] = new
+            {
+                keyboard = isAdmin ? AdminReplyKeyboard() : UserReplyKeyboard(),
+                resize_keyboard = true,
+                is_persistent = true,
+                input_field_placeholder = "Выберите раздел или введите команду"
+            }
+        };
+        await CallAsync(token, "sendMessage", payload, ct).ConfigureAwait(false);
     }
 
     // ---------------------------------------------------------------------
@@ -1399,6 +1596,7 @@ public sealed partial class TelegramBotService : IDisposable
         _server.ProcessExited -= OnServerProcessExited;
         _server.PlayerJoined -= OnPlayerJoined;
         _server.PlayerLeft -= OnPlayerLeft;
+        _server.LogReceived -= OnServerLogReceived;
         _backupService.BackupCreated -= OnBackupCreated;
         _monitor.SnapshotUpdated -= OnSnapshotUpdated;
         try { _cts?.Cancel(); } catch { }

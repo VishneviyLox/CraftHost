@@ -43,6 +43,41 @@ internal sealed record TelegramCall(string Method, string Token, string RawBody,
         return false;
     }
 
+    public bool ReplyMarkupHasReplyButton(string textPart)
+    {
+        foreach (string button in ReplyKeyboardButtons())
+        {
+            if (button.Contains(textPart, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    public bool IsPersistentReplyKeyboard
+    {
+        get
+        {
+            if (Body.ValueKind != JsonValueKind.Object || !Body.TryGetProperty("reply_markup", out JsonElement markup)) return false;
+            return markup.TryGetProperty("keyboard", out JsonElement rows) && rows.ValueKind == JsonValueKind.Array &&
+                   markup.TryGetProperty("is_persistent", out JsonElement persistent) && persistent.ValueKind == JsonValueKind.True;
+        }
+    }
+
+    public int ReplyKeyboardButtonCount => ReplyKeyboardButtons().Count();
+
+    private IEnumerable<string> ReplyKeyboardButtons()
+    {
+        if (Body.ValueKind != JsonValueKind.Object || !Body.TryGetProperty("reply_markup", out JsonElement markup)) yield break;
+        if (!markup.TryGetProperty("keyboard", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array) yield break;
+        foreach (JsonElement row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Array) continue;
+            foreach (JsonElement button in row.EnumerateArray())
+            {
+                if (button.ValueKind == JsonValueKind.String) yield return button.GetString() ?? "";
+            }
+        }
+    }
+
     private IEnumerable<JsonElement> InlineButtons()
     {
         if (Body.ValueKind != JsonValueKind.Object || !Body.TryGetProperty("reply_markup", out JsonElement markup)) yield break;

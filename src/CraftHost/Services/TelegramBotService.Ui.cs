@@ -20,13 +20,29 @@ public sealed partial class TelegramBotService
     // Кнопочный интерфейс: роутер callback-кнопок
     // ---------------------------------------------------------------------
 
-    private async Task HandleCallbackDataAsync(string token, long chatId, int messageId, string data, CancellationToken ct)
+    private async Task HandleCallbackDataAsync(string token, long chatId, int messageId, string data, bool isAdmin, CancellationToken ct)
     {
         string[] parts = data.Split(':');
         string action = parts[0];
 
         switch (action)
         {
+            case "u":
+                await HandleUserCallbackAsync(token, chatId, messageId, parts.Length > 1 ? parts[1] : "menu", ct).ConfigureAwait(false);
+                break;
+
+            case "notify":
+                await EditOrSendAsync(token, chatId, messageId,
+                    "📢 <b>Уведомление всем в Telegram</b>\n\n" +
+                    "Отправьте команду:\n<code>/notify текст уведомления</code>\n\n" +
+                    "Сообщение получат все администраторы и получатели уведомлений. Например:\n<code>/notify Сегодня в 20:00 собираемся на ивент!</code>",
+                    BackKeyboard(), ct).ConfigureAwait(false);
+                break;
+
+            case "pl":
+                await HandlePlayersCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
+                break;
+
             case "menu":
             case "main":
             case "cancel":
@@ -44,7 +60,8 @@ public sealed partial class TelegramBotService
                 break;
 
             case "players":
-                await EditOrSendAsync(token, chatId, messageId, await BuildPlayersTextAsync(ct).ConfigureAwait(false), PlayersKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, await BuildPlayersTextAsync(ct).ConfigureAwait(false),
+                    BuildPlayersAdminKeyboard(await GetOnlinePlayerNamesAsync(ct).ConfigureAwait(false)), ct).ConfigureAwait(false);
                 break;
 
             case "logs":
@@ -122,11 +139,11 @@ public sealed partial class TelegramBotService
                 break;
 
             case "addresses":
-                await EditOrSendAsync(token, chatId, messageId, BuildAddressesText(), NavKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, BuildAddressesText(true), NavKeyboard(), ct).ConfigureAwait(false);
                 break;
 
             case "info":
-                await EditOrSendAsync(token, chatId, messageId, BuildInfoText(), NavKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, BuildInfoText(true), NavKeyboard(), ct).ConfigureAwait(false);
                 break;
 
             case "settings":
@@ -139,7 +156,7 @@ public sealed partial class TelegramBotService
                 break;
 
             case "help":
-                await EditOrSendAsync(token, chatId, messageId, BuildHelpText(), NavKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, BuildHelpText(true), NavKeyboard(), ct).ConfigureAwait(false);
                 break;
 
             default:
@@ -147,6 +164,459 @@ public sealed partial class TelegramBotService
                 break;
         }
     }
+
+    // ---------------------------------------------------------------------
+    // Постоянная клавиатура внизу экрана и публичные экраны обычных пользователей
+    // ---------------------------------------------------------------------
+
+    private async Task HandleTextButtonAsync(string token, long chatId, long fromId, string text, CancellationToken ct)
+    {
+        bool isAdmin = IsAdmin(fromId);
+        string key = text.Trim();
+        switch (key)
+        {
+            case "📊 Статус":
+                await SendMessageAsync(token, chatId,
+                    await BuildStatusTextAsync(ct, isAdmin).ConfigureAwait(false) + (isAdmin ? "\n\nВыберите действие:" : ""),
+                    isAdmin ? ServerControlKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "👥 Игроки":
+                await SendMessageAsync(token, chatId, await BuildPlayersTextAsync(ct).ConfigureAwait(false),
+                    isAdmin ? BuildPlayersAdminKeyboard(await GetOnlinePlayerNamesAsync(ct).ConfigureAwait(false)) : UserNavKeyboard("u:players"), ct).ConfigureAwait(false);
+                return;
+            case "🌐 Адреса":
+                await SendMessageAsync(token, chatId, BuildAddressesText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "ℹ️ О сервере":
+                await SendMessageAsync(token, chatId, BuildInfoText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "❓ Помощь":
+                await SendMessageAsync(token, chatId, BuildHelpText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "🖥 Ресурсы":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId, BuildResourcesText(), MonitorKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "▶️ Запустить":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await HandleStartAsync(token, chatId, ct).ConfigureAwait(false);
+                return;
+            case "⏹ Остановить":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId,
+                    "⚠️ <b>Остановить сервер?</b>\n\nИгроки будут отключены, мир сохранится. Сервер можно снова запустить из меню.",
+                    ConfirmKeyboardTo("stop_yes", "menu"), ct).ConfigureAwait(false);
+                return;
+            case "🔄 Перезапустить":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId,
+                    "🔄 <b>Перезапустить сервер?</b>\n\nТекущая игровая сессия будет прервана.",
+                    ConfirmKeyboardTo("restart_yes", "menu"), ct).ConfigureAwait(false);
+                return;
+            case "💾 Бэкапы":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await ShowBackupsAsync(token, chatId, 0, null, ct).ConfigureAwait(false);
+                return;
+            case "📜 Логи":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId, BuildLogsText(15), LogsKeyboard(15), ct).ConfigureAwait(false);
+                return;
+            case "🎮 Консоль":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId, BuildConsoleText(), ConsoleKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "⚙️ Настройки":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId, BuildSettingsText(), SettingsKeyboard(), ct).ConfigureAwait(false);
+                return;
+            case "⚔️ Управление игроками":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await HandlePlayersCallbackAsync(token, chatId, 0, ["pl"], ct).ConfigureAwait(false);
+                return;
+            case "📢 Уведомление":
+                if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
+                await SendMessageAsync(token, chatId, BuildNotifyPromptText(), BackKeyboard(), ct).ConfigureAwait(false);
+                return;
+            default:
+                if (isAdmin) await SendMenuAsync(token, chatId, ct).ConfigureAwait(false);
+                else await SendUserMenuAsync(token, chatId, ct).ConfigureAwait(false);
+                return;
+        }
+    }
+
+    private async Task HandleUserCallbackAsync(string token, long chatId, int messageId, string action, CancellationToken ct)
+    {
+        switch (action)
+        {
+            case "status":
+                await EditOrSendAsync(token, chatId, messageId, await BuildStatusTextAsync(ct, forAdmin: false).ConfigureAwait(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                break;
+            case "players":
+                await EditOrSendAsync(token, chatId, messageId, await BuildPlayersTextAsync(ct).ConfigureAwait(false), UserNavKeyboard("u:players"), ct).ConfigureAwait(false);
+                break;
+            case "addresses":
+                await EditOrSendAsync(token, chatId, messageId, BuildAddressesText(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                break;
+            case "info":
+                await EditOrSendAsync(token, chatId, messageId, BuildInfoText(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                break;
+            case "help":
+                await EditOrSendAsync(token, chatId, messageId, BuildHelpText(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                break;
+            default:
+                await EditOrSendAsync(token, chatId, messageId, await BuildUserMenuTextAsync(ct).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
+                break;
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Управление игроками (кнопки и команды)
+    // ---------------------------------------------------------------------
+
+    private enum PlayerCommand { Kick, Ban, Pardon, Op, Deop }
+
+    private static bool IsValidPlayerName(string? name) => !string.IsNullOrWhiteSpace(name) && System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z0-9_]{1,16}$");
+
+    private static bool IsValidItemId(string? id) => !string.IsNullOrWhiteSpace(id) && System.Text.RegularExpressions.Regex.IsMatch(id, "^[a-z0-9_.-]+:[a-z0-9_./-]+$");
+
+    private static string CleanUserText(string text, int max = 200)
+    {
+        string clean = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return clean.Length > max ? clean[..max] : clean;
+    }
+
+    private async Task HandlePlayersCallbackAsync(string token, long chatId, int messageId, string[] parts, CancellationToken ct)
+    {
+        if (parts.Length >= 4 && parts[1] == "a")
+        {
+            await ExecutePlayerActionAsync(token, chatId, messageId, parts[2], parts[3], ct).ConfigureAwait(false);
+            return;
+        }
+        if (parts.Length >= 3 && parts[1] == "v")
+        {
+            await ShowPlayerCardAsync(token, chatId, messageId, parts[2], ct).ConfigureAwait(false);
+            return;
+        }
+
+        List<string> names = await GetOnlinePlayerNamesAsync(ct).ConfigureAwait(false);
+        string text = await BuildPlayersTextAsync(ct).ConfigureAwait(false);
+        if (_server.Status != ServerStatus.Running)
+            text += "\n\n⚪ Управление игроками доступно, когда сервер запущен.";
+        else if (names.Count == 0)
+            text += "\n\nСейчас никого нет в сети. Нажмите «🔄 Обновить», когда игроки зайдут.";
+        else
+            text += "\n\nВыберите игрока, чтобы управлять им:";
+        await EditOrSendAsync(token, chatId, messageId, text, BuildPlayersAdminKeyboard(names), ct).ConfigureAwait(false);
+    }
+
+    private async Task ShowPlayerCardAsync(string token, long chatId, int messageId, string name, CancellationToken ct)
+    {
+        if (!IsValidPlayerName(name))
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Некорректное имя игрока.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+        string text =
+            $"👤 <b>{Html(name)}</b>\n\n" +
+            "Выберите действие — команда уйдёт в консоль сервера:\n" +
+            "• <b>Кикнуть</b> — отключить от сервера;\n" +
+            "• <b>Забанить</b> — запретить вход (снять: /pardon);\n" +
+            "• <b>OP / Deop</b> — выдать или снять права оператора;\n" +
+            "• <b>Режим игры</b> — выживание, креатив, приключение, наблюдатель.";
+        object[][] keyboard =
+        [
+            [Button("👢 Кикнуть", $"pl:a:kick:{name}"), Button("🚫 Забанить", $"pl:a:ban:{name}")],
+            [Button("⭐ Выдать OP", $"pl:a:op:{name}"), Button("☆ Снять OP", $"pl:a:deop:{name}")],
+            [Button("🌿 Выживание", $"pl:a:gm0:{name}"), Button("🎨 Креатив", $"pl:a:gm1:{name}")],
+            [Button("🧭 Приключение", $"pl:a:gm2:{name}"), Button("👻 Наблюдатель", $"pl:a:gm3:{name}")],
+            [Button("👥 К игрокам", "pl"), Button("◀️ В меню", "menu")]
+        ];
+        await EditOrSendAsync(token, chatId, messageId, text, keyboard, ct).ConfigureAwait(false);
+    }
+
+    private async Task ExecutePlayerActionAsync(string token, long chatId, int messageId, string action, string name, CancellationToken ct)
+    {
+        if (!IsValidPlayerName(name))
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Некорректное имя игрока.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+        string? command = action switch
+        {
+            "kick" => $"kick {name} Кикнут администратором",
+            "ban" => $"ban {name} Заблокирован администратором",
+            "pardon" => $"pardon {name}",
+            "op" => $"op {name}",
+            "deop" => $"deop {name}",
+            "gm0" => $"gamemode survival {name}",
+            "gm1" => $"gamemode creative {name}",
+            "gm2" => $"gamemode adventure {name}",
+            "gm3" => $"gamemode spectator {name}",
+            _ => null
+        };
+        if (command == null)
+        {
+            await ShowPlayerCardAsync(token, chatId, messageId, name, ct).ConfigureAwait(false);
+            return;
+        }
+        if (_server.Status != ServerStatus.Running)
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚪ <b>Сервер не запущен.</b>\n\nЗапустите сервер, чтобы управлять игроками.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await _server.SendCommandAsync(command).ConfigureAwait(false);
+            string result = $"✅ <b>Готово</b>\n\nИгрок: <b>{Html(name)}</b>\nКоманда: <code>{Html(command)}</code>";
+            object[][] keyboard =
+            [
+                [Button("◀️ К игроку", $"pl:v:{name}"), Button("👥 К игрокам", "pl")],
+                [Button("◀️ В меню", "menu")]
+            ];
+            await EditOrSendAsync(token, chatId, messageId, result, keyboard, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await EditOrSendAsync(token, chatId, messageId, "❌ Не удалось выполнить команду: " + Html(ex.Message), BackKeyboard(), ct).ConfigureAwait(false);
+        }
+    }
+
+    private async Task HandlePlayerCommandAsync(string token, long chatId, string arguments, PlayerCommand cmd, CancellationToken ct)
+    {
+        string usage = cmd switch
+        {
+            PlayerCommand.Kick => "Использование: <code>/kick &lt;ник&gt; [причина]</code>",
+            PlayerCommand.Ban => "Использование: <code>/ban &lt;ник&gt; [причина]</code>",
+            PlayerCommand.Pardon => "Использование: <code>/pardon &lt;ник&gt;</code>",
+            PlayerCommand.Op => "Использование: <code>/op &lt;ник&gt;</code>",
+            _ => "Использование: <code>/deop &lt;ник&gt;</code>"
+        };
+        string[] tokens = arguments.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0 || !IsValidPlayerName(tokens[0]))
+        {
+            await SendMessageAsync(token, chatId, usage, null, ct).ConfigureAwait(false);
+            return;
+        }
+        string name = tokens[0];
+        string reason = tokens.Length > 1 ? CleanUserText(tokens[1], 120) : "";
+        string command = cmd switch
+        {
+            PlayerCommand.Kick => reason.Length > 0 ? $"kick {name} {reason}" : $"kick {name}",
+            PlayerCommand.Ban => reason.Length > 0 ? $"ban {name} {reason}" : $"ban {name} Заблокирован администратором",
+            PlayerCommand.Pardon => $"pardon {name}",
+            PlayerCommand.Op => $"op {name}",
+            _ => $"deop {name}"
+        };
+        await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleWhitelistAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length == 0)
+        {
+            await SendMessageAsync(token, chatId,
+                "Использование:\n<code>/whitelist add &lt;ник&gt;</code>\n<code>/whitelist remove &lt;ник&gt;</code>\n<code>/whitelist list</code>\n<code>/whitelist on</code> / <code>/whitelist off</code> / <code>/whitelist reload</code>",
+                null, ct).ConfigureAwait(false);
+            return;
+        }
+        string sub = tokens[0].ToLowerInvariant();
+        string command;
+        if (sub is "add" or "remove")
+        {
+            if (tokens.Length < 2 || !IsValidPlayerName(tokens[1]))
+            {
+                await SendMessageAsync(token, chatId, $"Использование: <code>/whitelist {sub} &lt;ник&gt;</code>", null, ct).ConfigureAwait(false);
+                return;
+            }
+            command = $"whitelist {sub} {tokens[1]}";
+        }
+        else if (sub is "list" or "on" or "off" or "reload")
+        {
+            command = $"whitelist {sub}";
+        }
+        else
+        {
+            await SendMessageAsync(token, chatId, "Неизвестное действие. Доступно: add, remove, list, on, off, reload.", null, ct).ConfigureAwait(false);
+            return;
+        }
+        await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleGameModeAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length < 2 || !IsValidPlayerName(tokens[1]))
+        {
+            await SendMessageAsync(token, chatId,
+                "Использование: <code>/gamemode &lt;survival|creative|adventure|spectator&gt; &lt;ник&gt;</code>",
+                null, ct).ConfigureAwait(false);
+            return;
+        }
+        string? mode = tokens[0].ToLowerInvariant() switch
+        {
+            "survival" or "0" or "s" => "survival",
+            "creative" or "1" or "c" => "creative",
+            "adventure" or "2" or "a" => "adventure",
+            "spectator" or "3" or "sp" => "spectator",
+            _ => null
+        };
+        if (mode == null)
+        {
+            await SendMessageAsync(token, chatId, "Неизвестный режим. Доступно: survival, creative, adventure, spectator.", null, ct).ConfigureAwait(false);
+            return;
+        }
+        await RunAdminServerCommandAsync(token, chatId, $"gamemode {mode} {tokens[1]}", null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleGiveAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length < 2 || !IsValidPlayerName(tokens[0]) || !IsValidItemId(tokens[1].ToLowerInvariant()))
+        {
+            await SendMessageAsync(token, chatId,
+                "Использование: <code>/give &lt;ник&gt; &lt;предмет&gt; [количество]</code>\nНапример: <code>/give Steve minecraft:diamond 16</code>",
+                null, ct).ConfigureAwait(false);
+            return;
+        }
+        int count = 1;
+        if (tokens.Length >= 3 && (!int.TryParse(tokens[2], out count) || count is < 1 or > 6400))
+        {
+            await SendMessageAsync(token, chatId, "Количество должно быть числом от 1 до 6400.", null, ct).ConfigureAwait(false);
+            return;
+        }
+        string command = count > 1 ? $"give {tokens[0]} {tokens[1].ToLowerInvariant()} {count}" : $"give {tokens[0]} {tokens[1].ToLowerInvariant()}";
+        await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleTimeAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? command = null;
+        if (tokens.Length == 1 && tokens[0].ToLowerInvariant() is "day" or "noon" or "night" or "midnight")
+            command = "time set " + tokens[0].ToLowerInvariant();
+        else if (tokens.Length == 2 && tokens[0].ToLowerInvariant() is "set" or "add" && int.TryParse(tokens[1], out int value) && value >= 0)
+            command = $"time {tokens[0].ToLowerInvariant()} {value}";
+        if (command == null)
+        {
+            await SendMessageAsync(token, chatId,
+                "Использование:\n<code>/time day</code> · <code>/time noon</code> · <code>/time night</code> · <code>/time midnight</code>\n<code>/time set &lt;тики&gt;</code> · <code>/time add &lt;тики&gt;</code>",
+                null, ct).ConfigureAwait(false);
+            return;
+        }
+        await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleWeatherAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? weather = tokens.Length > 0 ? tokens[0].ToLowerInvariant() switch
+        {
+            "clear" or "sun" or "sunny" => "clear",
+            "rain" or "rainy" => "rain",
+            "thunder" or "storm" => "thunder",
+            _ => null
+        } : null;
+        if (weather == null)
+        {
+            await SendMessageAsync(token, chatId, "Использование: <code>/weather clear|rain|thunder [длительность в секундах]</code>", null, ct).ConfigureAwait(false);
+            return;
+        }
+        string command = $"weather {weather}";
+        if (tokens.Length > 1)
+        {
+            if (!int.TryParse(tokens[1], out int duration) || duration is < 1 or > 1000000)
+            {
+                await SendMessageAsync(token, chatId, "Длительность должна быть числом от 1 до 1000000 секунд.", null, ct).ConfigureAwait(false);
+                return;
+            }
+            command += " " + duration;
+        }
+        await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleTeleportAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string? command = null;
+        if (tokens.Length == 4 && IsValidPlayerName(tokens[0]) &&
+            int.TryParse(tokens[1], out int x) && int.TryParse(tokens[2], out int y) && int.TryParse(tokens[3], out int z))
+            command = $"tp {tokens[0]} {x} {y} {z}";
+        else if (tokens.Length == 2 && IsValidPlayerName(tokens[0]) && IsValidPlayerName(tokens[1]))
+            command = $"tp {tokens[0]} {tokens[1]}";
+        if (command == null)
+        {
+            await SendMessageAsync(token, chatId,
+                "Использование:\n<code>/tp &lt;ник&gt; &lt;x&gt; &lt;y&gt; &lt;z&gt;</code>\n<code>/tp &lt;ник&gt; &lt;ник цели&gt;</code>",
+                null, ct).ConfigureAwait(false);
+            return;
+        }
+        await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleMsgAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string[] tokens = arguments.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (tokens.Length < 2 || !IsValidPlayerName(tokens[0]))
+        {
+            await SendMessageAsync(token, chatId, "Использование: <code>/msg &lt;ник&gt; &lt;текст&gt;</code>", null, ct).ConfigureAwait(false);
+            return;
+        }
+        string text = CleanUserText(tokens[1], 250);
+        if (text.Length == 0)
+        {
+            await SendMessageAsync(token, chatId, "Использование: <code>/msg &lt;ник&gt; &lt;текст&gt;</code>", null, ct).ConfigureAwait(false);
+            return;
+        }
+        string command = ServerCommandHelper.BuildPrivateTellraw(tokens[0], text);
+        await RunAdminServerCommandAsync(token, chatId, command, $"✅ Сообщение отправлено игроку <b>{Html(tokens[0])}</b>:\n{Html(text)}", ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleNotifyAsync(string token, long chatId, string arguments, CancellationToken ct)
+    {
+        string text = CleanUserText(arguments, 1000);
+        if (text.Length == 0)
+        {
+            await SendMessageAsync(token, chatId,
+                "Использование: <code>/notify &lt;текст уведомления&gt;</code>\n\nСообщение получат все администраторы и получатели уведомлений.",
+                null, ct).ConfigureAwait(false);
+            return;
+        }
+        List<long> recipients = _telegram.AdminIds.Concat(_telegram.NotificationChatIds).Distinct().ToList();
+        if (recipients.Count == 0)
+        {
+            await SendMessageAsync(token, chatId, "⚠️ Нет получателей: добавьте администраторов или ID для уведомлений в настройках CraftHost.", null, ct).ConfigureAwait(false);
+            return;
+        }
+        string message = $"📢 <b>Уведомление</b>\n\n{Html(text)}";
+        int sent = await SendToIdsAsync(_telegram.BotToken, recipients, message, null).ConfigureAwait(false);
+        await SendMessageAsync(token, chatId, $"✅ Уведомление отправлено. Доставлено получателям: <b>{sent}</b> из {recipients.Count}.", null, ct).ConfigureAwait(false);
+    }
+
+    private async Task RunAdminServerCommandAsync(string token, long chatId, string command, string? successText, CancellationToken ct)
+    {
+        if (_server.Status is not (ServerStatus.Running or ServerStatus.Starting))
+        {
+            await SendMessageAsync(token, chatId, "⚪ Сервер не запущен — команду отправить нельзя.", null, ct).ConfigureAwait(false);
+            return;
+        }
+        try
+        {
+            await _server.SendCommandAsync(command).ConfigureAwait(false);
+            string text = successText ?? $"✅ Команда отправлена: <code>{Html(command)}</code>";
+            await SendMessageAsync(token, chatId, text, null, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await SendMessageAsync(token, chatId, "❌ Не удалось выполнить команду: " + Html(ex.Message), null, ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string BuildNotifyPromptText() =>
+        "📢 <b>Уведомление всем в Telegram</b>\n\n" +
+        "Отправьте команду:\n<code>/notify текст уведомления</code>\n\n" +
+        "Сообщение получат все администраторы и получатели уведомлений. Например:\n<code>/notify Сегодня в 20:00 собираемся на ивент!</code>";
 
     // ---------------------------------------------------------------------
     // Действия из кнопок
@@ -355,13 +825,73 @@ public sealed partial class TelegramBotService
         return sb.ToString();
     }
 
+    private async Task<string> BuildUserMenuTextAsync(CancellationToken ct)
+    {
+        ServerSettings s = _settingsService.Settings.Server;
+        ServerStatus status = _server.Status;
+        string statusLine = status switch
+        {
+            ServerStatus.Running => "🟢 Сервер работает",
+            ServerStatus.Starting => "🟡 Сервер запускается…",
+            ServerStatus.Stopping => "🟠 Сервер останавливается…",
+            ServerStatus.Crashed => "🔴 Сервер аварийно завершился",
+            _ => "⚪ Сервер остановлен"
+        };
+
+        var sb = new StringBuilder();
+        sb.AppendLine("🎮 <b>CraftHost</b>");
+        sb.AppendLine();
+        sb.AppendLine($"🏷 <b>{Html(s.ServerDisplayName)}</b>");
+        sb.AppendLine(statusLine);
+        sb.AppendLine($"🧩 {Html(s.CoreType.ToDisplayName())} {Html(s.MinecraftVersion)} · мир <code>{Html(s.LevelName)}</code>");
+        string primary = _addresses.GetRadminAddress() ?? _addresses.GetHamachiAddress() ?? _addresses.GetCachedPublicIp();
+        sb.AppendLine($"🌐 Адрес: <code>{Html(primary)}:{s.Port}</code>");
+        if (status is ServerStatus.Running or ServerStatus.Starting)
+        {
+            sb.AppendLine($"👥 Игроки: {await GetPlayersShortTextAsync(ct).ConfigureAwait(false)} · ⏱ {FormatUptime(DateTime.UtcNow - _server.StartedAt)}");
+        }
+        sb.AppendLine();
+        sb.Append("Выберите раздел кнопками ниже.");
+        return sb.ToString();
+    }
+
     private static object[][] MainMenuKeyboard() =>
     [
         [Button("📊 Статус", "status"), Button("🖥 Ресурсы", "resources"), Button("👥 Игроки", "players")],
         [Button("▶️ Запустить", "start"), Button("⏹ Остановить", "stop"), Button("🔄 Перезапустить", "restart")],
         [Button("💾 Бэкапы", "backups"), Button("📜 Логи", "logs"), Button("🎮 Консоль", "console")],
+        [Button("⚔️ Управление игроками", "pl"), Button("📢 Уведомление", "notify")],
         [Button("🌐 Адреса", "addresses"), Button("⚙️ Настройки", "settings"), Button("ℹ️ О сервере", "info")],
         [Button("❓ Помощь", "help")]
+    ];
+
+    private static object[][] UserMenuKeyboard() =>
+    [
+        [Button("📊 Статус", "u:status"), Button("👥 Игроки", "u:players")],
+        [Button("🌐 Адреса", "u:addresses"), Button("ℹ️ О сервере", "u:info")],
+        [Button("❓ Помощь", "u:help")]
+    ];
+
+    private static object[][] UserNavKeyboard(string refreshAction = "u:menu") =>
+    [
+        [Button("🔄 Обновить", refreshAction), Button("◀️ В меню", "u:menu")]
+    ];
+
+    private static string[][] AdminReplyKeyboard() =>
+    [
+        ["📊 Статус", "👥 Игроки", "🖥 Ресурсы"],
+        ["▶️ Запустить", "⏹ Остановить", "🔄 Перезапустить"],
+        ["💾 Бэкапы", "📜 Логи", "🎮 Консоль"],
+        ["⚔️ Управление игроками", "📢 Уведомление"],
+        ["🌐 Адреса", "⚙️ Настройки", "ℹ️ О сервере"],
+        ["❓ Помощь"]
+    ];
+
+    private static string[][] UserReplyKeyboard() =>
+    [
+        ["📊 Статус", "👥 Игроки"],
+        ["🌐 Адреса", "ℹ️ О сервере"],
+        ["❓ Помощь"]
     ];
 
     private object[][] ServerControlKeyboard()
@@ -381,10 +911,14 @@ public sealed partial class TelegramBotService
         [Button("🔄 Обновить", "resources"), Button("◀️ В меню", "menu")]
     ];
 
-    private static object[][] PlayersKeyboard() =>
-    [
-        [Button("🔄 Обновить", "players"), Button("◀️ В меню", "menu")]
-    ];
+    private static object[][] BuildPlayersAdminKeyboard(IReadOnlyList<string> names)
+    {
+        var rows = new List<object[]>();
+        foreach (string name in names.Where(IsValidPlayerName).Take(15))
+            rows.Add([Button("⚔️ " + name, $"pl:v:{name}")]);
+        rows.Add([Button("🔄 Обновить", "pl"), Button("◀️ В меню", "menu")]);
+        return rows.ToArray();
+    }
 
     private static object[][] LogsKeyboard(int count) =>
     [
@@ -469,7 +1003,7 @@ public sealed partial class TelegramBotService
         return sb.ToString().TrimEnd();
     }
 
-    private string BuildAddressesText()
+    private string BuildAddressesText(bool forAdmin = true)
     {
         ServerSettings s = _settingsService.Settings.Server;
         string lan = _addresses.GetLocalAddress();
@@ -483,15 +1017,18 @@ public sealed partial class TelegramBotService
             sb.AppendLine($"🟣 <b>Radmin VPN:</b> <code>{Html(radmin)}:{s.Port}</code> — рекомендуется для друзей");
         if (!string.IsNullOrWhiteSpace(hamachi))
             sb.AppendLine($"🟡 <b>Hamachi:</b> <code>{Html(hamachi)}:{s.Port}</code>");
-        sb.AppendLine($"🏠 <b>Локальная сеть:</b> <code>{Html(lan)}:{s.Port}</code>");
-        sb.AppendLine($"💻 <b>На этом ПК:</b> <code>127.0.0.1:{s.Port}</code>");
+        if (forAdmin)
+        {
+            sb.AppendLine($"🏠 <b>Локальная сеть:</b> <code>{Html(lan)}:{s.Port}</code>");
+            sb.AppendLine($"💻 <b>На этом ПК:</b> <code>127.0.0.1:{s.Port}</code>");
+        }
         sb.AppendLine($"🌍 <b>Публичный IP:</b> <code>{Html(publicIp)}:{s.Port}</code>");
         sb.AppendLine();
-        sb.Append("Публичный IP работает только при проброшенном на роутере порте. Если проброса нет — друзья подключаются через Radmin VPN (вступив в вашу сеть) или Hamachi.");
+        sb.Append("Публичный IP работает только при проброшенном на роутере порте. Если проброса нет — подключайтесь через Radmin VPN или Hamachi.");
         return sb.ToString().TrimEnd();
     }
 
-    private string BuildInfoText()
+    private string BuildInfoText(bool forAdmin = true)
     {
         ServerSettings s = _settingsService.Settings.Server;
         var sb = new StringBuilder();
@@ -500,17 +1037,29 @@ public sealed partial class TelegramBotService
         sb.AppendLine($"🏷 <b>Название:</b> {Html(s.ServerDisplayName)}");
         sb.AppendLine($"🧩 <b>Ядро:</b> {Html(s.CoreType.ToDisplayName())} {Html(s.MinecraftVersion)}");
         sb.AppendLine($"🗺 <b>Мир:</b> <code>{Html(s.LevelName)}</code>");
-        sb.AppendLine($"📁 <b>Папка:</b> <code>{Html(s.ServerDirectory)}</code>");
+        if (forAdmin)
+            sb.AppendLine($"📁 <b>Папка:</b> <code>{Html(s.ServerDirectory)}</code>");
         sb.AppendLine($"🔌 <b>Порт:</b> <code>{s.Port}</code>");
         sb.AppendLine($"👥 <b>Слоты:</b> {s.MaxPlayers}");
-        sb.AppendLine($"💾 <b>ОЗУ:</b> {s.MinMemoryMb}–{s.MaxMemoryMb} МБ");
-        sb.AppendLine($"🔐 <b>Online-mode:</b> {(s.OnlineMode ? "включён" : "выключен")}");
+        if (forAdmin)
+        {
+            sb.AppendLine($"💾 <b>ОЗУ:</b> {s.MinMemoryMb}–{s.MaxMemoryMb} МБ");
+            sb.AppendLine($"🔐 <b>Online-mode:</b> {(s.OnlineMode ? "включён" : "выключен")}");
+        }
         sb.AppendLine($"🎮 <b>Режим:</b> {Html(s.Gamemode)} · сложность {Html(s.Difficulty)}");
         sb.AppendLine($"👁 <b>Дистанции:</b> прорисовка {s.ViewDistance}, симуляция {s.SimulationDistance}");
-        sb.AppendLine($"♻️ <b>Автоперезапуск:</b> {(s.AutoRestart ? "включён" : "выключен")}");
-        sb.AppendLine($"🗄 <b>Бэкапы:</b> {(s.BackupBeforeStart ? "перед запуском" : "перед запуском выкл.")}, {(s.BackupOnStop ? "после остановки" : "после остановки выкл.")}, хранить {s.BackupRetentionCount}");
-        sb.AppendLine();
-        sb.Append("Настройки сервера меняются в приложении CraftHost → «Настройки».");
+        if (forAdmin)
+        {
+            sb.AppendLine($"♻️ <b>Автоперезапуск:</b> {(s.AutoRestart ? "включён" : "выключен")}");
+            sb.AppendLine($"🗄 <b>Бэкапы:</b> {(s.BackupBeforeStart ? "перед запуском" : "перед запуском выкл.")}, {(s.BackupOnStop ? "после остановки" : "после остановки выкл.")}, хранить {s.BackupRetentionCount}");
+            sb.AppendLine();
+            sb.Append("Настройки сервера меняются в приложении CraftHost → «Настройки».");
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.Append("Приятной игры!");
+        }
         return sb.ToString().TrimEnd();
     }
 
@@ -539,31 +1088,62 @@ public sealed partial class TelegramBotService
         "• <code>/say &lt;текст&gt;</code> — сообщение в игровой чат\n\n" +
         "Команда <code>stop</code> через консоль запрещена — останавливайте сервер кнопкой «⏹ Остановить», чтобы мир сохранился корректно.";
 
-    private static string BuildHelpText() =>
-        "❓ <b>Помощь</b>\n\n" +
-        "<b>Кнопки</b> в меню /start полностью заменяют команды: статус, ресурсы, игроки, логи, запуск и остановка с подтверждением, перезапуск, резервные копии (создание, восстановление, удаление), быстрые команды консоли, адреса, настройки уведомлений и информация о сервере.\n\n" +
-        "<b>Команды на случай, если кнопки недоступны:</b>\n" +
-        "/menu — главное меню\n" +
-        "/status — статус сервера\n" +
-        "/startserver — запустить\n" +
-        "/stopserver — остановить\n" +
-        "/restart — перезапустить\n" +
-        "/backup — создать резервную копию\n" +
-        "/backups — список копий\n" +
-        "/players — игроки онлайн\n" +
-        "/logs [N] — последние N строк лога\n" +
-        "/resources — ресурсы ПК\n" +
-        "/addresses — адреса для подключения\n" +
-        "/world — активный мир\n" +
-        "/info — параметры сервера\n" +
-        "/console — подсказка по консоли\n" +
-        "/say &lt;текст&gt; — сообщение в чат сервера\n" +
-        "/cmd &lt;команда&gt; — команда в консоль\n" +
-        "/settings — уведомления\n" +
-        "/id — узнать свой Telegram ID\n" +
-        "/help — эта справка";
+    private static string BuildHelpText(bool forAdmin)
+    {
+        if (!forAdmin)
+        {
+            return "❓ <b>Помощь</b>\n\n" +
+                   "Вы можете смотреть информацию о сервере:\n" +
+                   "/menu — главное меню\n" +
+                   "/status — статус сервера и адрес\n" +
+                   "/players — кто сейчас онлайн\n" +
+                   "/addresses — адреса для подключения\n" +
+                   "/world — активный мир\n" +
+                   "/info — информация о сервере\n" +
+                   "/id — узнать свой Telegram ID\n" +
+                   "/help — эта справка\n\n" +
+                   "Кнопки меню находятся внизу экрана. Управление сервером доступно только администраторам.";
+        }
+        return "❓ <b>Помощь</b>\n\n" +
+               "<b>Кнопки</b> в меню /start и постоянная клавиатура внизу экрана заменяют команды: статус, ресурсы, игроки, логи, запуск и остановка с подтверждением, перезапуск, резервные копии, быстрые команды консоли, управление игроками, уведомление всем, адреса, настройки уведомлений и информация о сервере.\n\n" +
+               "<b>Сервер:</b>\n" +
+               "/status — статус сервера\n" +
+               "/startserver — запустить\n" +
+               "/stopserver — остановить\n" +
+               "/restart — перезапустить\n" +
+               "/backup — создать резервную копию\n" +
+               "/backups — список копий\n" +
+               "/logs [N] — последние N строк лога\n" +
+               "/resources — ресурсы ПК\n" +
+               "/console — подсказка по консоли\n" +
+               "/cmd &lt;команда&gt; — команда в консоль\n" +
+               "/save — сохранить мир (save-all)\n" +
+               "/settings — уведомления\n\n" +
+               "<b>Игроки:</b>\n" +
+               "/players — игроки онлайн (с кнопками управления)\n" +
+               "/kick &lt;ник&gt; [причина] — кикнуть\n" +
+               "/ban &lt;ник&gt; [причина] — забанить\n" +
+               "/pardon &lt;ник&gt; — разбанить\n" +
+               "/op &lt;ник&gt;, /deop &lt;ник&gt; — права оператора\n" +
+               "/gamemode &lt;режим&gt; &lt;ник&gt; — режим игры\n" +
+               "/give &lt;ник&gt; &lt;предмет&gt; [кол-во] — выдать предмет\n" +
+               "/tp &lt;ник&gt; &lt;x&gt; &lt;y&gt; &lt;z&gt; — телепорт\n" +
+               "/whitelist add|remove &lt;ник&gt;, list, on, off, reload\n" +
+               "/msg &lt;ник&gt; &lt;текст&gt; — личное сообщение игроку\n\n" +
+               "<b>Чат и уведомления:</b>\n" +
+               "/say &lt;текст&gt; — сообщение в игровой чат от имени сервера\n" +
+               "/notify &lt;текст&gt; — уведомление всем в Telegram\n" +
+               "/time day|noon|night|midnight|set &lt;тики&gt;|add &lt;тики&gt;\n" +
+               "/weather clear|rain|thunder [секунды]\n" +
+               "/addresses — адреса для подключения\n" +
+               "/world — активный мир\n" +
+               "/info — параметры сервера\n" +
+               "/id — узнать свой Telegram ID\n" +
+               "/help — эта справка\n\n" +
+               "Игроки могут писать администраторам командой в Minecraft: <code>/admin send &lt;сообщение&gt;</code>.";
+    }
 
-    private string BuildWorldText()
+    private string BuildWorldText(bool forAdmin = true)
     {
         ServerSettings s = _settingsService.Settings.Server;
         string worldPath = Path.Combine(s.ServerDirectory, string.IsNullOrWhiteSpace(s.LevelName) ? "world" : s.LevelName);
@@ -572,10 +1152,13 @@ public sealed partial class TelegramBotService
         sb.AppendLine("🗺 <b>Активный мир</b>");
         sb.AppendLine();
         sb.AppendLine($"<b>level-name:</b> <code>{Html(s.LevelName)}</code>");
-        sb.AppendLine($"<b>Папка:</b> <code>{Html(worldPath)}</code>");
-        sb.AppendLine(exists ? "✅ Файл <code>level.dat</code> найден — мир существует." : "⚠️ Папка мира с <code>level.dat</code> не найдена — при запуске сервер создаст новый мир.");
-        sb.AppendLine();
-        sb.Append("Сменить мир можно в CraftHost → «Настройки» → «Мир (level-name)» (после перезапуска сервера).");
+        if (forAdmin)
+        {
+            sb.AppendLine($"<b>Папка:</b> <code>{Html(worldPath)}</code>");
+            sb.AppendLine(exists ? "✅ Файл <code>level.dat</code> найден — мир существует." : "⚠️ Папка мира с <code>level.dat</code> не найдена — при запуске сервер создаст новый мир.");
+            sb.AppendLine();
+            sb.Append("Сменить мир можно в CraftHost → «Настройки» → «Мир (level-name)» (после перезапуска сервера).");
+        }
         return sb.ToString().TrimEnd();
     }
 }

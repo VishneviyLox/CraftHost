@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
 using CraftHost.Infrastructure;
@@ -27,6 +27,7 @@ internal static class Program
             ("MinecraftPingService: современный протокол на локальном сервере", TestMinecraftPing),
             ("NbtFile и PlayerService: игроки, инвентарь, сохранение с бэкапом", TestPlayerService),
             ("ItemIconService: иконки из моделей, блоков и динамических предметов", TestItemIconService),
+            ("ServerCommandHelper: /say → цветной tellraw, /admin send скрипт", TestServerCommandHelper),
             ("ServerManager: запуск скрипта, консоль, остановка", TestServerManagerScript),
             ("ServerManager: аварийное завершение и автоперезапуск", TestServerManagerCrash),
             ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
@@ -517,6 +518,31 @@ internal static class Program
         return Task.CompletedTask;
     }
 
+    private static Task TestServerCommandHelper()
+    {
+        string rewritten = ServerCommandHelper.RewriteForServer("say Привет, мир!");
+        Assert(rewritten.StartsWith("tellraw @a "), "say must be rewritten to tellraw: " + rewritten);
+        Assert(rewritten.Contains("\"[Server] \"") && rewritten.Contains("\"gold\"") && rewritten.Contains("\"yellow\""), "server prefix and colors: " + rewritten);
+        Assert(rewritten.Contains("Привет, мир!"), "cyrillic message kept");
+        Assert(ServerCommandHelper.RewriteForServer("list").Equals("list", StringComparison.Ordinal), "other commands untouched");
+        string privateMsg = ServerCommandHelper.BuildPrivateTellraw("Steve", "Привет");
+        Assert(privateMsg.StartsWith("tellraw Steve ") && privateMsg.Contains("\"green\"") && privateMsg.Contains("Привет"), "private tellraw: " + privateMsg);
+
+        using var temp = new TempDir();
+        string serverDir = Path.Combine(temp.Path, "kubejs-server");
+        Directory.CreateDirectory(Path.Combine(serverDir, "kubejs", "server_scripts"));
+        Assert(AdminCommandScript.EnsureInstalled(serverDir), "script must be installed for KubeJS server");
+        string scriptPath = Path.Combine(serverDir, "kubejs", "server_scripts", "crafthost_admin.js");
+        Assert(File.Exists(scriptPath), "admin script file exists");
+        string script = File.ReadAllText(scriptPath);
+        Assert(script.Contains("admin") && script.Contains("send") && script.Contains(ServerCommandHelper.AdminMessageMarker), "script registers /admin send and logs marker");
+        Assert(!AdminCommandScript.EnsureInstalled(serverDir), "second install is a no-op");
+        string plainDir = Path.Combine(temp.Path, "no-kubejs");
+        Directory.CreateDirectory(plainDir);
+        Assert(!AdminCommandScript.EnsureInstalled(plainDir), "no script for servers without KubeJS");
+        return Task.CompletedTask;
+    }
+
     private static async Task TestServerManagerScript()
     {
         using var temp = new TempDir();
@@ -683,6 +709,7 @@ internal static class Program
         manager.LogReceived += e => serverLogs.Enqueue(e);
         using var monitor = new SystemMonitorService(() => manager.ProcessId, () => serverDir);
         var bot = new TelegramBotService(env.Settings, manager, monitor, backup, new NetworkAddressResolver(), env.Log, fake.ApiBase);
+        bot.BotLog += m => { if (m.StartsWith("Ошибка", StringComparison.Ordinal)) Console.WriteLine("       [bot] " + m); };
         try
         {
             // Прямой путь (без прокси) тоже должен работать — проверяем на локальном эмуляторе Bot API.
@@ -703,6 +730,31 @@ internal static class Program
             fake.EnqueueMessage(555, 555, "/id");
             await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("555"), TimeSpan.FromSeconds(8), "нет ответа на /id");
 
+            // Обычный пользователь видит только публичное меню и кнопки внизу — без команд администратора.
+            fake.EnqueueMessage(555, 555, "/start");
+            TelegramCall userMenu = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("CraftHost") && !(c.Text ?? "").Contains("панель управления"), TimeSpan.FromSeconds(8), "нет пользовательского меню /start");
+            Assert(!userMenu.Text!.Contains("/startserver") && !userMenu.Text!.Contains("/stopserver") && !userMenu.Text!.Contains("/restart"), "обычный пользователь не должен видеть админ-команды в меню");
+            Assert(userMenu.ReplyMarkupHasCallback("u:status") && userMenu.ReplyMarkupHasCallback("u:players") && !userMenu.ReplyMarkupHasCallback("start") && !userMenu.ReplyMarkupHasCallback("settings"), "пользовательское меню с админ-кнопками: " + userMenu.ReplyMarkup);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && c.IsPersistentReplyKeyboard && c.ReplyMarkupHasReplyButton("📊 Статус") && c.ReplyMarkupHasReplyButton("👥 Игроки"), TimeSpan.FromSeconds(8), "нет постоянной пользовательской клавиатуры внизу");
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 555 && c.IsPersistentReplyKeyboard && (c.ReplyMarkupHasReplyButton("Управление игроками") || c.ReplyMarkupHasReplyButton("Остановить") || c.ReplyMarkupHasReplyButton("Уведомление"))), "в пользовательской клавиатуре не должно быть админ-кнопок");
+
+            fake.EnqueueMessage(555, 555, "/help");
+            TelegramCall userHelp = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("Помощь"), TimeSpan.FromSeconds(8), "нет пользовательской справки");
+            Assert(!userHelp.Text!.Contains("/startserver") && !userHelp.Text!.Contains("/kick") && !userHelp.Text!.Contains("/notify") && !userHelp.Text!.Contains("/cmd"), "обычный пользователь не должен видеть админ-команды в /help: " + userHelp.Text);
+            Assert(userHelp.Text!.Contains("/status") && userHelp.Text!.Contains("/players"), "публичные команды должны быть в справке");
+
+            fake.EnqueueMessage(555, 555, "/info");
+            TelegramCall userInfo = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("О сервере"), TimeSpan.FromSeconds(8), "нет публичного /info");
+            Assert(!userInfo.Text!.Contains("Папка:") && !userInfo.Text!.Contains("Online-mode") && !userInfo.Text!.Contains("ОЗУ"), "обычный пользователь не должен видеть пути и технические детали: " + userInfo.Text);
+
+            fake.EnqueueMessage(555, 555, "📊 Статус");
+            TelegramCall userStatus = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("Статус сервера"), TimeSpan.FromSeconds(8), "кнопка «Статус» не работает у обычного пользователя");
+            Assert(!userStatus.Text!.Contains("Локальная сеть"), "обычный пользователь не должен видеть локальную сеть в статусе");
+
+            fake.EnqueueCallback(555, 555, "start", 601);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("только администраторам"), TimeSpan.FromSeconds(8), "обычный пользователь не должен получать доступ к админ-кнопке start");
+            Assert(manager.Status == ServerStatus.Stopped, "обычный пользователь не должен запускать сервер кнопкой");
+
             // Не-администратор не может управлять сервером.
             fake.EnqueueMessage(555, 555, "/startserver");
             TelegramCall denied = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("только администраторам"), TimeSpan.FromSeconds(8), "нет отказа в доступе");
@@ -718,6 +770,12 @@ internal static class Program
             fake.EnqueueMessage(100, 100, "/start");
             TelegramCall mainMenu = await WaitForCallAsync(fake, c => IsAdminMessage(c, "CraftHost — панель управления"), TimeSpan.FromSeconds(8), "нет кнопочного меню /start");
             Assert(mainMenu.ReplyMarkupHasCallback("backups") && mainMenu.ReplyMarkupHasCallback("addresses") && mainMenu.ReplyMarkupHasCallback("settings") && mainMenu.ReplyMarkupHasCallback("help") && mainMenu.ReplyMarkupHasCallback("console"), "главное меню без кнопок разделов");
+            Assert(mainMenu.ReplyMarkupHasCallback("pl") && mainMenu.ReplyMarkupHasCallback("notify"), "в главном меню нет кнопок управления игроками и уведомления");
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && c.IsPersistentReplyKeyboard && c.ReplyMarkupHasReplyButton("Управление игроками") && c.ReplyMarkupHasReplyButton("Уведомление") && c.ReplyMarkupHasReplyButton("Остановить"), TimeSpan.FromSeconds(8), "нет постоянной админ-клавиатуры внизу экрана");
+
+            fake.EnqueueMessage(100, 100, "/help");
+            TelegramCall adminHelp = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Помощь") && (c.Text ?? "").Contains("/kick"), TimeSpan.FromSeconds(8), "нет справки /help");
+            Assert(adminHelp.Text!.Contains("/kick") && adminHelp.Text!.Contains("/ban") && adminHelp.Text!.Contains("/gamemode") && adminHelp.Text!.Contains("/notify") && adminHelp.Text!.Contains("/whitelist") && adminHelp.Text!.Contains("/msg"), "в справке администратора нет новых команд: " + adminHelp.Text);
 
             fake.EnqueueMessage(100, 100, "/addresses");
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "Адреса для подключения") && (c.Text ?? "").Contains("Публичный IP") && (c.Text ?? "").Contains("Локальная сеть"), TimeSpan.FromSeconds(8), "нет ответа на /addresses");
@@ -789,6 +847,8 @@ internal static class Program
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение отправлено"), TimeSpan.FromSeconds(8), "нет ответа на /say");
             await WaitUntilAsync(() => serverLogs.Any(e => e.Message.Contains("[Server] Привет, мир!")), TimeSpan.FromSeconds(10), "кириллица /say не дошла до сервера без искажений");
             Assert(serverLogs.Any(e => e.Message.Contains("[Server] Привет, мир!") && e.Level == LogLevel.ServerMessage), "сообщение сервера должно иметь уровень ServerMessage (для другого цвета)");
+            Assert(serverLogs.Any(e => e.Level == LogLevel.Command && e.Message.Contains("> tellraw @a ") && e.Message.Contains("\"gold\"") && e.Message.Contains("\"yellow\"")), "команда /say должна уходить цветным tellraw ([Server] золотым, текст жёлтым)");
+            Assert(!serverLogs.Any(e => e.Level == LogLevel.Command && e.Message.StartsWith("> say ", StringComparison.OrdinalIgnoreCase)), "обычный /say в консоль больше не отправляется (иначе серый [Server])");
 
             // Строки вывода help распознаются для подсветки команд.
             fake.EnqueueMessage(100, 100, "/cmd fakehelp");
@@ -800,6 +860,54 @@ internal static class Program
             await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Steve") && (c.Text ?? "").Contains("подключился")) >= 1, TimeSpan.FromSeconds(10), "нет уведомления о входе игрока");
             Assert(manager.GetPlayerCount() == 1, "игрок должен быть в списке онлайн");
             Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && ((c.Text ?? "").Contains("Steve") || (c.Text ?? "").Contains("подключился"))), "обычный получатель не должен видеть, кто зашёл на сервер");
+
+            // Команды управления игроками из Telegram.
+            fake.EnqueueMessage(100, 100, "/kick Steve тест");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "kick Steve тест"), TimeSpan.FromSeconds(8), "нет ответа на /kick");
+            await WaitUntilAsync(() => manager.GetRecentLogLines(800).Any(l => l.Contains("CMD:kick Steve тест", StringComparison.OrdinalIgnoreCase)), TimeSpan.FromSeconds(8), "команда kick не дошла до консоли");
+
+            fake.EnqueueMessage(100, 100, "/gamemode creative Steve");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "gamemode creative Steve"), TimeSpan.FromSeconds(8), "нет ответа на /gamemode");
+            fake.EnqueueMessage(100, 100, "/give Steve minecraft:diamond 5");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "give Steve minecraft:diamond 5"), TimeSpan.FromSeconds(8), "нет ответа на /give");
+            fake.EnqueueMessage(100, 100, "/whitelist add Steve");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "whitelist add Steve"), TimeSpan.FromSeconds(8), "нет ответа на /whitelist add");
+            fake.EnqueueMessage(100, 100, "/weather rain");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "weather rain"), TimeSpan.FromSeconds(8), "нет ответа на /weather");
+            fake.EnqueueMessage(100, 100, "/time day");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "time set day"), TimeSpan.FromSeconds(8), "нет ответа на /time");
+            fake.EnqueueMessage(100, 100, "/tp Steve 10 64 20");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "tp Steve 10 64 20"), TimeSpan.FromSeconds(8), "нет ответа на /tp");
+            fake.EnqueueMessage(100, 100, "/ban Steve гриферство");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "ban Steve гриферство"), TimeSpan.FromSeconds(8), "нет ответа на /ban");
+            fake.EnqueueMessage(100, 100, "/pardon Steve");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "pardon Steve"), TimeSpan.FromSeconds(8), "нет ответа на /pardon");
+
+            // Личное сообщение игроку через цветной tellraw.
+            fake.EnqueueMessage(100, 100, "/msg Steve Привет из Telegram");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение отправлено игроку"), TimeSpan.FromSeconds(8), "нет ответа на /msg");
+            Assert(manager.GetRecentLogLines(1200).Any(l => l.Contains("CMD:tellraw Steve", StringComparison.OrdinalIgnoreCase) && l.Contains("Привет из Telegram")), "личное сообщение игроку не ушло через tellraw");
+
+            // Кнопочное управление игроками: список -> карточка -> действие.
+            fake.EnqueueCallback(100, 100, "pl", 660);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("pl:v:Steve"), TimeSpan.FromSeconds(25), "нет списка игроков с кнопкой управления");
+            fake.EnqueueCallback(100, 100, "pl:v:Steve", 661);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("pl:a:kick:Steve") && c.ReplyMarkupHasCallback("pl:a:op:Steve") && c.ReplyMarkupHasCallback("pl:a:gm1:Steve"), TimeSpan.FromSeconds(25), "нет карточки игрока с действиями");
+            fake.EnqueueCallback(100, 100, "pl:a:op:Steve", 662);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("op Steve") && (c.Text ?? "").Contains("Готово"), TimeSpan.FromSeconds(8), "кнопка OP не выполнила команду");
+
+            // Команда /admin send из Minecraft (маркер от KubeJS) приходит только администраторам.
+            fake.EnqueueMessage(100, 100, "/cmd fakeadmin");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение от игрока") && (c.Text ?? "").Contains("Steve") && (c.Text ?? "").Contains("Привет админам"), TimeSpan.FromSeconds(10), "сообщение /admin send не дошло до администраторов");
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Привет админам")), "обычный получатель не должен видеть /admin send");
+
+            // /notify — уведомление всем в Telegram (и админам, и получателям), плюс кнопка-подсказка.
+            fake.EnqueueCallback(100, 100, "notify", 663);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("/notify"), TimeSpan.FromSeconds(8), "кнопка «Уведомление» не показывает подсказку");
+            fake.EnqueueMessage(100, 100, "/notify Сегодня ивент в 20:00");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Доставлено получателям") && (c.Text ?? "").Contains("из 2"), TimeSpan.FromSeconds(8), "нет подтверждения рассылки /notify");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Уведомление") && (c.Text ?? "").Contains("Сегодня ивент в 20:00")), "админ не получил /notify");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Уведомление") && (c.Text ?? "").Contains("Сегодня ивент в 20:00")), "получатель уведомлений не получил /notify");
 
             fake.EnqueueMessage(100, 100, "/cmd fakeleave");
             await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Steve") && (c.Text ?? "").Contains("покинул")) >= 1, TimeSpan.FromSeconds(10), "нет уведомления о выходе игрока");
@@ -896,6 +1004,14 @@ internal static class Program
                         } else if (line.equalsIgnoreCase("fakehelp")) {
                             System.out.println("[Server thread/INFO]: /list Показать игроков онлайн");
                             System.out.println("[Server thread/INFO]: /say <текст> Отправить сообщение в чат");
+                        } else if (line.equalsIgnoreCase("fakeadmin")) {
+                            System.out.println("[CraftHost:AdminMessage] Steve|Привет админам");
+                        } else if (line.startsWith("tellraw @a ")) {
+                            String json = line.substring("tellraw @a ".length());
+                            StringBuilder sb = new StringBuilder();
+                            java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"text\":\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(json);
+                            while (m.find()) sb.append(m.group(1).replace("\\\"", "\"").replace("\\\\", "\\"));
+                            System.out.println(sb.toString());
                         } else if (line.startsWith("say ")) {
                             System.out.println("[Server] " + line.substring(4));
                         } else {
@@ -1182,3 +1298,4 @@ internal static class Program
         }
     }
 }
+

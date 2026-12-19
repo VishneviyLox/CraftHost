@@ -160,9 +160,13 @@ public sealed partial class ServerManager : IDisposable
             stdin = _stdin;
         }
 
+        // Для Minecraft-серверов /say заменяется на цветной tellraw; скриптам и прочим ядрам команда уходит как есть.
+        string rewritten = _settingsService.Settings.Server.CoreType == ServerCoreType.Script
+            ? command.Trim()
+            : ServerCommandHelper.RewriteForServer(command.Trim());
         try
         {
-            await stdin.WriteLineAsync(command).ConfigureAwait(false);
+            await stdin.WriteLineAsync(rewritten).ConfigureAwait(false);
             await stdin.FlushAsync().ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
@@ -170,7 +174,7 @@ public sealed partial class ServerManager : IDisposable
             throw new InvalidOperationException("Не удалось отправить команду в консоль сервера: " + ex.Message, ex);
         }
 
-        AddLog("> " + command, LogLevel.Command);
+        AddLog("> " + rewritten, LogLevel.Command);
     }
 
     /// <summary>Создаёт резервную копию. Если сервер работает — временно приостанавливает запись мира.</summary>
@@ -228,6 +232,12 @@ public sealed partial class ServerManager : IDisposable
             throw new InvalidOperationException($"Порт {settings.Port} уже занят другим процессом. Освободите порт или измените его в настройках.");
 
         if (!isAutoRestart) _consecutiveCrashes = 0;
+
+        // Для серверов с KubeJS автоматически ставим скрипт команды /admin send <сообщение>.
+        if (AdminCommandScript.EnsureInstalled(settings.ServerDirectory))
+        {
+            AddLog("Установлен скрипт CraftHost для команды /admin send (" + AdminCommandScript.RelativePath + ").", LogLevel.System);
+        }
 
         if (!skipPreBackup && settings.BackupBeforeStart && Directory.Exists(settings.ServerDirectory))
         {

@@ -3,7 +3,7 @@
 ; Requires published single-file EXE in dist\win-x64\CraftHost.exe (run scripts\publish.ps1 first).
 
 #define MyAppName "CraftHost"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "CraftHost"
 #define MyAppURL "https://github.com/VishneviyLox/CraftHost"
 #define MyAppExeName "CraftHost.exe"
@@ -47,6 +47,7 @@ Source: "..\dist\win-x64\CraftHost.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\scripts\allow-firewall.ps1"; DestDir: "{app}\docs\scripts"; Flags: ignoreversion
 Source: "..\scripts\transfer-xaero-map.ps1"; DestDir: "{app}\docs\scripts"; Flags: ignoreversion
+Source: "..\scripts\kubejs\crafthost_admin.js"; DestDir: "{app}\docs\scripts\kubejs"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
