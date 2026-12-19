@@ -2,8 +2,6 @@
 
 [![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.0.0.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.0.0/CraftHost-Setup-1.0.0.exe)
 
-**Скачать установщик для Windows (не нужно скачивать весь проект):** [CraftHost-Setup-1.0.0.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.0.0/CraftHost-Setup-1.0.0.exe) · [все релизы](https://github.com/VishneviyLox/CraftHost/releases)
-
 **CraftHost** — приложение для Windows, которое превращает ваш ПК в удобный хостинг Minecraft-сервера: запуск и остановка сервера, мониторинг ресурсов, консоль, резервные копии, настройка `server.properties`, вкладка игроков с инвентарём «как в игре» и Telegram-бот для удалённого управления.
 
 Написано на **C# / .NET 10 / WPF** без сторонних NuGet-пакетов — нужны только Windows 10/11 x64 и стандартные библиотеки .NET.
