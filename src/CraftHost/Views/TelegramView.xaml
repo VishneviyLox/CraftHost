@@ -1,0 +1,315 @@
+<UserControl x:Class="CraftHost.Views.TelegramView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="28,24,28,30" MaxWidth="1600">
+
+            <!-- Заголовок -->
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="Telegram-бот" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="Удалённое управление сервером и уведомления для друзей и администраторов" Style="{StaticResource PageSubtitle}"/>
+                </StackPanel>
+                <Button Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding SaveAndApplyCommand}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Text="Сохранить и применить"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <!-- Статус бота -->
+            <Border Style="{StaticResource Card}" Margin="0,20,0,0" Padding="20,18" Background="{StaticResource HeroGradient}" BorderBrush="#28494B">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Border Width="50" Height="50" CornerRadius="15" Background="{StaticResource AccentSoftBrush}">
+                        <TextBlock Text="&#xE8BD;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <StackPanel Grid.Column="1" Margin="15,0,16,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding BotStatus, Converter={StaticResource BotStatusToText}}" FontFamily="{StaticResource DisplayFont}" FontSize="17" FontWeight="SemiBold" Foreground="{Binding BotStatus, Converter={StaticResource BotStatusToBrush}}"/>
+                        <TextBlock Text="{Binding StatusDetail}" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Text="Бот работает, пока запущено CraftHost. Окно можно свернуть в трей — сервер и бот продолжат работать." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                    <Border Grid.Column="2" Background="#0D1B25" BorderBrush="#1D3541" BorderThickness="1" CornerRadius="11" Padding="13,9" VerticalAlignment="Center">
+                        <StackPanel>
+                            <TextBlock Text="БОТ" FontSize="9.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}"/>
+                            <TextBlock Text="{Binding BotUsernameText}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" Margin="0,2,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <Grid Margin="0,16,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.08*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Левая колонка -->
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Подключение" Style="{StaticResource SectionTitle}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,16">
+                                <StackPanel Margin="0,0,70,0">
+                                    <TextBlock Text="Включить Telegram-бота" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="После сохранения бот подключится к Telegram и начнёт принимать команды." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <TextBlock Text="Токен бота" Style="{StaticResource LabelText}"/>
+                            <Grid>
+                                <PasswordBox x:Name="TokenPasswordBox" Style="{StaticResource ModernPasswordBox}" PasswordChanged="OnPasswordChanged"/>
+                                <TextBox x:Name="TokenTextBox" Style="{StaticResource ModernTextBox}" Visibility="Collapsed" TextChanged="OnTokenTextChanged" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                            </Grid>
+                            <Grid Margin="0,8,0,0">
+                                <CheckBox x:Name="ShowTokenCheck" Style="{StaticResource ModernCheckBox}" Content="Показать токен" FontSize="12" Checked="OnShowTokenChanged" Unchecked="OnShowTokenChanged"/>
+                                <Button Style="{StaticResource LinkButton}" Content="Открыть @BotFather →" HorizontalAlignment="Right" Click="OnOpenBotFather"/>
+                            </Grid>
+                            <TextBlock Text="Создайте бота командой /newbot в @BotFather и скопируйте токен. В settings.json токен хранится зашифрованным (Windows DPAPI)." Style="{StaticResource HintText}" Margin="0,8,0,16"/>
+
+                            <TextBlock Text="Прокси для Telegram Bot API (необязательно)" Style="{StaticResource LabelText}"/>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="140"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="78"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Тип" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                <TextBlock Grid.Row="0" Grid.Column="1" Text="Адрес" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="Порт" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                <ComboBox Grid.Row="1" Grid.Column="0" Style="{StaticResource ModernComboBox}" ItemsSource="{Binding ProxyTypes}" SelectedItem="{Binding SelectedProxyType}" Margin="0,0,7,0"/>
+                                <TextBox Grid.Row="1" Grid.Column="1" Style="{StaticResource ModernTextBox}" Text="{Binding ProxyHost, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="0,0,7,0" ToolTip="IP или имя хоста локального прокси, например 127.0.0.1"/>
+                                <TextBox Grid.Row="1" Grid.Column="2" Style="{StaticResource ModernTextBox}" Text="{Binding ProxyPortText, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12" ToolTip="Порт прокси: 1080 для SOCKS5, 8080 для HTTP"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,8" Visibility="{Binding IsProxyEnabled, Converter={StaticResource BoolToVis}}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Логин прокси (если нужен)" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ProxyUsername, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Пароль прокси (если нужен)" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,4"/>
+                                    <PasswordBox x:Name="ProxyPasswordBox" Style="{StaticResource ModernPasswordBox}" PasswordChanged="OnProxyPasswordChanged"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="При «Без прокси» CraftHost сам пробует резервный IP Telegram (149.154.167.220), если основной адрес api.telegram.org заблокирован. TgWsProxy (MTProto, порт 1443) для Bot API не подходит — он проксирует только клиент Telegram. Прокси (SOCKS5/HTTP) нужен, только если заблокированы и резервные IP; подойдёт VPN с локальным прокси-портом (v2rayN, Nekoray, Hiddify, Clash и т.п.). Пароль прокси хранится зашифрованным (DPAPI)." Style="{StaticResource HintText}" Margin="0,0,0,16"/>
+
+                            <TextBlock Text="ID администраторов" Style="{StaticResource LabelText}"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding AdminIdsText, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12.5"/>
+                            <TextBlock Text="Числа через запятую. Только эти пользователи могут управлять сервером. Узнать свой ID: отправьте боту команду /id." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
+
+                            <TextBlock Text="ID получателей уведомлений — друзья или канал (необязательно)" Style="{StaticResource LabelText}"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NotificationIdsText, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12.5"/>
+                            <TextBlock Text="Эти чаты получают уведомления о запуске, остановке, игроках и бэкапах, но не могут управлять сервером. Если оставить поле пустым, уведомления получают только администраторы. Для канала укажите его ID (начинается с -100…) и добавьте бота администратором канала." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
+
+                            <Button Style="{StaticResource SecondaryButton}" Command="{Binding TestConnectionCommand}" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Проверить токен"/>
+                                </StackPanel>
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Уведомления" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                            <TextBlock Text="Сообщения приходят администраторам и получателям из поля «ID для уведомлений»." Style="{StaticResource HintText}" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Запуск и остановка сервера" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Адрес для друзей, порт, ядро, аптайм и причина остановки." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyStartStop}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Вход и выход игроков" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Кто подключился к серверу и кто вышел." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyPlayers}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Аварийное завершение" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Код выхода и последние строки лога для быстрой диагностики." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyCrash}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Резервные копии" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Имя файла и размер после каждого бэкапа." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyBackups}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,12">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Высокая нагрузка на ПК" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Предупреждение, если CPU или RAM превысили порог." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyResourceAlerts}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Border Style="{StaticResource InnerCard}" Padding="13,11">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                                        <TextBlock Text="Порог CPU, %" Style="{StaticResource LabelText}" FontSize="11.5"/>
+                                        <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding CpuThresholdText, UpdateSourceTrigger=PropertyChanged}" FontSize="12.5"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                                        <TextBlock Text="Порог RAM, %" Style="{StaticResource LabelText}" FontSize="11.5"/>
+                                        <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding RamThresholdText, UpdateSourceTrigger=PropertyChanged}" FontSize="12.5"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="Пауза, мин" Style="{StaticResource LabelText}" FontSize="11.5"/>
+                                        <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding CooldownText, UpdateSourceTrigger=PropertyChanged}" FontSize="12.5"/>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Правая колонка -->
+                <StackPanel Grid.Column="1">
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Команды бота" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
+                            <TextBlock Text="В личном чате с ботом доступна панель с кнопками: статус, запуск, остановка с подтверждением, перезапуск, бэкап, игроки и логи. Команды работают и текстом:" Style="{StaticResource HintText}" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/status" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="состояние, адрес, игроки, аптайм" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/startserver" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="запустить сервер (с принятием EULA по кнопке)" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/stopserver" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="корректно остановить сервер" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/restart" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="перезапустить сервер" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/backup" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="создать резервную копию" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/players" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="кто сейчас на сервере" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/logs [N]" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="последние N строк лога (по умолчанию 15)" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/resources" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="CPU, RAM, диск и сеть компьютера" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/say текст" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="написать от имени сервера в игровой чат" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/cmd команда" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="команда в консоль сервера (например, /cmd list)" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="/id" FontFamily="{StaticResource MonoFont}" FontSize="12.5" Foreground="{StaticResource AccentBrush}"/>
+                                <TextBlock Grid.Column="1" Text="показать ваш Telegram ID (доступно всем)" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,10">
+                                <TextBlock Text="Журнал бота" Style="{StaticResource SectionTitle}"/>
+                                <Button Style="{StaticResource GhostButton}" Content="Очистить" HorizontalAlignment="Right" Command="{Binding ClearLogCommand}"/>
+                            </Grid>
+                            <Border Background="{StaticResource ConsoleBgBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="10" Padding="10,8" Height="180">
+                                <Grid>
+                                    <ListBox Style="{StaticResource PlainListBox}" ItemsSource="{Binding BotEvents}">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource ConsoleTextBrush}" TextWrapping="Wrap" Margin="0,2"/>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Text="Журнал появится после запуска бота." FontSize="12" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Visibility="{Binding HasBotEvents, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Как подключить" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="1" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <TextBlock Grid.Column="1" Text="Создайте бота у @BotFather командой /newbot и скопируйте токен." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="2" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <TextBlock Grid.Column="1" Text="Вставьте токен, нажмите «Проверить токен», затем «Сохранить и применить»." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="3" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <TextBlock Grid.Column="1" Text="Напишите боту /id, скопируйте число в поле «ID администраторов» и снова сохраните настройки." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,9">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="4" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <TextBlock Grid.Column="1" Text="Отправьте боту /start — появится панель с кнопками управления." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="5" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                                <TextBlock Grid.Column="1" Text="Чтобы управлять сервером из Telegram, когда окно закрыто, включите «Сворачивать в трей при закрытии» в настройках и оставляйте CraftHost запущенным." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

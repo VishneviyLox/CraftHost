@@ -1,0 +1,345 @@
+<UserControl x:Class="CraftHost.Views.SettingsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <Style x:Key="SmallSecondaryButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+            <Setter Property="Padding" Value="11,5"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="MinWidth" Value="48"/>
+        </Style>
+    </UserControl.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="28,24,28,34" MaxWidth="1600">
+
+            <!-- Заголовок -->
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="Настройки" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="Сервер, ядро, Java, память, параметры запуска и автозагрузка" Style="{StaticResource PageSubtitle}"/>
+                </StackPanel>
+                <Button Style="{StaticResource PrimaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding SaveCommand}">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBlock Text="Сохранить настройки"/>
+                    </StackPanel>
+                </Button>
+            </Grid>
+
+            <Grid Margin="0,20,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.06*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- ================= Левая колонка ================= -->
+                <StackPanel Grid.Column="0" Margin="0,0,14,0">
+
+                    <!-- Сервер -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Сервер" Style="{StaticResource SectionTitle}" Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Папка сервера" Style="{StaticResource LabelText}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ServerDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0"/>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Обзор…" Command="{Binding BrowseFolderCommand}"/>
+                            </Grid>
+                            <TextBlock Text="Здесь хранятся мир, server.properties, ядро и резервные копии. Можно указать уже существующий сервер." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
+
+                            <TextBlock Text="Название сервера в CraftHost" Style="{StaticResource LabelText}"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ServerDisplayName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Мир (level-name)" Style="{StaticResource LabelText}"/>
+                            <Grid Margin="0,0,0,7">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="185"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0" Style="{StaticResource ModernTextBox}" Text="{Binding LevelName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" FontFamily="{StaticResource MonoFont}" FontSize="12" ToolTip="Имя папки мира внутри папки сервера"/>
+                                <ComboBox Grid.Column="1" Style="{StaticResource ModernComboBox}" ItemsSource="{Binding WorldFolders}" SelectedItem="{Binding SelectedWorldFolder}" ToolTip="Найденные в папке сервера миры (папки с level.dat)" Margin="0,0,6,0"/>
+                                <Button Grid.Column="2" Style="{StaticResource IconButton}" Command="{Binding RefreshWorldsCommand}" ToolTip="Обновить список миров" VerticalAlignment="Center">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="13"/>
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="Имя папки мира внутри папки сервера. В списке — папки с level.dat; если папки нет, сервер создаст новый мир. Выбор применяется после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Тип ядра" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding CoreTypes}" SelectedItem="{Binding SelectedCoreType}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Версия Minecraft" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding MinecraftVersion, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="{Binding CorePathLabel}" Style="{StaticResource LabelText}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding JarPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Обзор…" Command="{Binding BrowseJarCommand}"/>
+                            </Grid>
+                            <TextBlock Text="{Binding CorePathHint}" Style="{StaticResource HintText}" Margin="0,7,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Java и память -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Java и память" Style="{StaticResource SectionTitle}" Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Найденные Java-рантаймы" Style="{StaticResource LabelText}"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding DetectedJavas}" SelectedItem="{Binding SelectedDetectedJava}" Margin="0,0,8,0"/>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Command="{Binding DetectJavaCommand}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE721;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                                        <TextBlock Text="Найти Java"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="Путь к java.exe" Style="{StaticResource LabelText}" Margin="0,12,0,6"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding JavaPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                                <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Обзор…" Command="{Binding BrowseJavaCommand}"/>
+                            </Grid>
+                            <TextBlock Text="CraftHost сам находит Java из .minecraft на дисках ПК. Для 1.20.5+ нужна Java 21, для 1.18–1.20.4 — Java 17, для 1.16.5 и ниже — Java 8. Скриптам Java не требуется." Style="{StaticResource HintText}" Margin="0,7,0,16"/>
+
+                            <Grid Margin="0,0,0,8">
+                                <TextBlock Text="{Binding TotalRamText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Style="{StaticResource SmallSecondaryButton}" Content="2 ГБ" Command="{Binding SetMemoryPresetCommand}" CommandParameter="2" Margin="0,0,5,0"/>
+                                    <Button Style="{StaticResource SmallSecondaryButton}" Content="4 ГБ" Command="{Binding SetMemoryPresetCommand}" CommandParameter="4" Margin="0,0,5,0"/>
+                                    <Button Style="{StaticResource SmallSecondaryButton}" Content="8 ГБ" Command="{Binding SetMemoryPresetCommand}" CommandParameter="8" Margin="0,0,5,0"/>
+                                    <Button Style="{StaticResource SmallSecondaryButton}" Content="12 ГБ" Command="{Binding SetMemoryPresetCommand}" CommandParameter="12"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Минимальное ОЗУ, МБ" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding MinMemoryText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Максимальное ОЗУ, МБ" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding MaxMemoryText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Text="Максимум ОЗУ — это -Xmx сервера. Не выделяйте всю память ПК: Windows и приложению тоже нужна память. Для тяжёлых модпаков обычно нужно 6–10 ГБ." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+
+                            <TextBlock Text="Аргументы JVM (до -jar)" Style="{StaticResource LabelText}"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding JvmArguments, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="0,0,0,12"/>
+                            <TextBlock Text="{Binding ProgramArgumentsHint}" Style="{StaticResource LabelText}"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ProgramArguments, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ================= Правая колонка ================= -->
+                <StackPanel Grid.Column="1">
+
+                    <!-- Параметры server.properties -->
+                    <Border Style="{StaticResource Card}">
+                        <StackPanel>
+                            <TextBlock Text="Параметры сервера" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                            <TextBlock Text="Записываются в server.properties. Применяются после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Порт" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding PortText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Максимум игроков" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding MaxPlayersText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="MOTD — сообщение в списке серверов" Style="{StaticResource LabelText}"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding Motd, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Сложность" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding DifficultyOptions}" SelectedItem="{Binding Difficulty}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Режим игры" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding GamemodeOptions}" SelectedItem="{Binding Gamemode}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Margin="0,0,0,8">
+                                <CheckBox Style="{StaticResource ModernCheckBox}" Content="Online-mode (лицензии)" IsChecked="{Binding OnlineMode}" Margin="0,0,18,8"/>
+                                <CheckBox Style="{StaticResource ModernCheckBox}" Content="PvP" IsChecked="{Binding Pvp}" Margin="0,0,18,8"/>
+                                <CheckBox Style="{StaticResource ModernCheckBox}" Content="White-list" IsChecked="{Binding WhiteList}" Margin="0,0,18,8"/>
+                            </WrapPanel>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Дистанция прорисовки" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ViewDistanceText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Дистанция симуляции" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding SimulationDistanceText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Button Style="{StaticResource SecondaryButton}" Command="{Binding LoadPropertiesCommand}" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Загрузить из server.properties"/>
+                                </StackPanel>
+                            </Button>
+                            <TextBlock Text="{Binding PropertiesStatus}" Style="{StaticResource HintText}" Margin="0,9,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Запуск и обслуживание -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Запуск и обслуживание" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Автоперезапуск при сбое" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="До 3 попыток подряд с интервалом 5 секунд." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoRestart}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Бэкап перед запуском" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Создавать резервную копию перед каждым стартом сервера." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BackupBeforeStart}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,12">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Бэкап после остановки" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Сохранять состояние мира после корректной остановки." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BackupOnStop}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Таймаут остановки, сек" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding StopTimeoutText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Хранить копий" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding BackupRetentionText, UpdateSourceTrigger=PropertyChanged}"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,0,0,12"/>
+
+                            <Grid Margin="0,0,0,11">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Сворачивать в трей при закрытии" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Сервер и Telegram-бот продолжат работать в фоне. Выход — через меню значка в трее." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding MinimizeToTray}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <Grid>
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Запускать вместе с Windows" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Добавить CraftHost в автозагрузку (текущий пользователь) и стартовать свёрнутым в трей." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding RunAtStartup}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Загрузка ядра -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Загрузка ядра" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
+                            <TextBlock Text="Скачайте серверное ядро нужной версии прямо в папку сервера. После загрузки оно автоматически подставится в настройки." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="1.15*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Ядро" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding DownloadCores}" SelectedItem="{Binding SelectedDownloadCore}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="0,0,7,0">
+                                    <TextBlock Text="Версия" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding DownloadVersions}" SelectedItem="{Binding SelectedDownloadVersion}"/>
+                                </StackPanel>
+                                <Button Grid.Column="2" Style="{StaticResource IconButton}" Command="{Binding RefreshDownloadVersionsCommand}" ToolTip="Обновить список версий" VerticalAlignment="Bottom" Margin="0,0,0,2">
+                                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="13"/>
+                                </Button>
+                            </Grid>
+
+                            <ProgressBar Style="{StaticResource ModernProgressBar}" Value="{Binding DownloadProgress, Mode=OneWay}" Maximum="100" Margin="0,0,0,8"/>
+                            <TextBlock Text="{Binding DownloadStatus}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+
+                            <Button Style="{StaticResource PrimaryButton}" Command="{Binding DownloadCoreCommand}" HorizontalAlignment="Left">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="&#xE896;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="Скачать и выбрать"/>
+                                </StackPanel>
+                            </Button>
+
+                            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,16,0,13"/>
+                            <TextBlock Text="Forge, NeoForge и Quilt требуют официального установщика. Установите сервер в папку сервера и укажите run.bat или JAR — CraftHost поддерживает их напрямую (для современного Forge/NeoForge сам находит win_args.txt)." Style="{StaticResource HintText}" Margin="0,0,0,9"/>
+                            <WrapPanel>
+                                <Button Style="{StaticResource LinkButton}" Content="Forge ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://files.minecraftforge.net/net/minecraftforge/forge/" Margin="0,0,16,0"/>
+                                <Button Style="{StaticResource LinkButton}" Content="NeoForge ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://neoforged.net/" Margin="0,0,16,0"/>
+                                <Button Style="{StaticResource LinkButton}" Content="Quilt ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://quiltmc.org/"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

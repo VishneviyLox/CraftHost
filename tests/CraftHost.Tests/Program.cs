@@ -1,0 +1,1184 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO.Compression;
+using CraftHost.Infrastructure;
+using CraftHost.Models;
+using CraftHost.Services;
+
+namespace CraftHost.Tests;
+
+internal static class Program
+{
+    private static int _passed;
+    private static int _failed;
+
+    private static async Task<int> Main()
+    {
+        Console.OutputEncoding = Encoding.UTF8;
+        var tests = new (string Name, Func<Task> Run)[]
+        {
+            ("ServerPropertiesDocument: разбор, экранирование, комментарии", TestServerPropertiesDocument),
+            ("CommandLineTokenizer: кавычки и аргументы", TestCommandLineTokenizer),
+            ("ProcessTextDecoder: UTF-8, CP866 и CP1251 без «кракозябр»", TestProcessTextDecoder),
+            ("LaunchPlanBuilder: Vanilla, EULA, Forge, Script", TestLaunchPlanBuilder),
+            ("SettingsService: сохранение и шифрование токена DPAPI", TestSettingsService),
+            ("ServerPropertiesService: level-name и сохранение параметров мира", TestServerPropertiesService),
+            ("BackupService: создание, исключения, восстановление, Zip Slip", TestBackupService),
+            ("MinecraftPingService: современный протокол на локальном сервере", TestMinecraftPing),
+            ("NbtFile и PlayerService: игроки, инвентарь, сохранение с бэкапом", TestPlayerService),
+            ("ItemIconService: иконки из моделей, блоков и динамических предметов", TestItemIconService),
+            ("ServerManager: запуск скрипта, консоль, остановка", TestServerManagerScript),
+            ("ServerManager: аварийное завершение и автоперезапуск", TestServerManagerCrash),
+            ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
+            ("TelegramBotService: права, EULA, команды, уведомления, бэкап, остановка", TestTelegramBotEndToEnd),
+        };
+
+        foreach (var (name, run) in tests)
+        {
+            await RunTestAsync(name, run);
+        }
+
+        if (Environment.GetEnvironmentVariable("CRAFTHOST_NETWORK_TESTS") == "1")
+        {
+            await RunTestAsync("Сеть: списки версий Vanilla/Paper/Purpur/Fabric", TestCoreVersionLists);
+        }
+
+        if (Environment.GetEnvironmentVariable("CRAFTHOST_NETWORK_DOWNLOAD_TESTS") == "1")
+        {
+            await RunTestAsync("Сеть: загрузка Vanilla, Purpur и Fabric 1.20.1", TestCoreDownloads);
+        }
+
+        if (Environment.GetEnvironmentVariable("CRAFTHOST_REAL_SERVER_TEST") == "1")
+        {
+            await RunTestAsync("Интеграция: реальный Paper 1.20.1 — запуск, ping, консоль, остановка", TestRealPaperServer);
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"Итого: успешно {_passed}, провалено {_failed}.");
+        return _failed == 0 ? 0 : 1;
+    }
+
+    private static async Task RunTestAsync(string name, Func<Task> run)
+    {
+        try
+        {
+            await run();
+            _passed++;
+            Console.WriteLine($"[PASS] {name}");
+        }
+        catch (Exception ex)
+        {
+            _failed++;
+            Console.WriteLine($"[FAIL] {name}");
+            Console.WriteLine("       " + ex.GetType().Name + ": " + ex.Message.Replace("\n", "\n       "));
+        }
+    }
+
+    // ------------------------------------------------------------------
+    private static Task TestServerPropertiesDocument()
+    {
+        const string content = "# comment\nserver-port=25565\nmotd=\\u041f\\u0440\\u0438\\u0432\\u0435\\u0442\nview-distance=10\n";
+        var doc = new ServerPropertiesDocument(content);
+        Assert(doc.Get("server-port") == "25565", "port");
+        Assert(doc.Get("motd") == "Привет", "unescape unicode");
+        doc.Set("motd", "Мир и труд");
+        doc.Set("server-port", 25566);
+        doc.Set("pvp", false);
+        string text = doc.ToText();
+        Assert(text.StartsWith("# comment"), "comment preserved");
+        Assert(text.Contains("motd=\\u041c\\u0438\\u0440 \\u0438 \\u0442\\u0440\\u0443\\u0434"), "Cyrillic escaped");
+        Assert(text.Contains("view-distance=10"), "other keys preserved");
+        var roundtrip = new ServerPropertiesDocument(text);
+        Assert(roundtrip.Get("motd") == "Мир и труд", "roundtrip motd");
+        Assert(roundtrip.GetInt("server-port", 0) == 25566, "roundtrip port");
+        Assert(roundtrip.GetBool("pvp", true) == false, "roundtrip bool");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestCommandLineTokenizer()
+    {
+        IReadOnlyList<string> tokens = CommandLineTokenizer.Split("-Xms1G -XX:+UseG1GC \"-Dfoo=bar baz\" -Dname=O\\\"Reilly");
+        Assert(tokens.Count == 4, "count " + tokens.Count);
+        Assert(tokens[0] == "-Xms1G", "token0");
+        Assert(tokens[2] == "-Dfoo=bar baz", "quoted token");
+        Assert(tokens[3] == "-Dname=O\"Reilly", "escaped quote: " + tokens[3]);
+        Assert(CommandLineTokenizer.Split("   ").Count == 0, "empty");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestProcessTextDecoder()
+    {
+        byte[] utf8 = Encoding.UTF8.GetBytes("Привет, мир!\r");
+        Assert(ProcessTextDecoder.Decode(utf8, 0, utf8.Length) == "Привет, мир!", "UTF-8");
+
+        byte[] bom = [0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("Ёжик")];
+        Assert(ProcessTextDecoder.Decode(bom, 0, bom.Length) == "Ёжик", "UTF-8 BOM");
+
+        // «Привет, мир!» в CP866 (консоль Windows) и CP1251 (старая Java).
+        byte[] cp866 = [0x8F, 0xE0, 0xA8, 0xA2, 0xA5, 0xE2, 0x2C, 0x20, 0xAC, 0xA8, 0xE0, 0x21];
+        Assert(ProcessTextDecoder.Decode(cp866, 0, cp866.Length) == "Привет, мир!", "CP866: " + ProcessTextDecoder.Decode(cp866, 0, cp866.Length));
+
+        byte[] cp1251 = [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2, 0x2C, 0x20, 0xEC, 0xE8, 0xF0, 0x21];
+        Assert(ProcessTextDecoder.Decode(cp1251, 0, cp1251.Length) == "Привет, мир!", "CP1251: " + ProcessTextDecoder.Decode(cp1251, 0, cp1251.Length));
+
+        byte[] ascii = Encoding.ASCII.GetBytes("Done (1.234s)! For help, type \"help\"");
+        Assert(ProcessTextDecoder.Decode(ascii, 0, ascii.Length).StartsWith("Done ("), "ASCII");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestLaunchPlanBuilder()
+    {
+        using var temp = new TempDir();
+        var builder = new LaunchPlanBuilder();
+        string dir = Path.Combine(temp.Path, "server");
+        Directory.CreateDirectory(dir);
+        string java = Path.Combine(temp.Path, "java.exe");
+        File.WriteAllText(java, "");
+        File.WriteAllText(Path.Combine(dir, "server.jar"), "");
+
+        var settings = new ServerSettings
+        {
+            ServerDirectory = dir,
+            CoreType = ServerCoreType.Vanilla,
+            JarPath = "server.jar",
+            JavaPath = java,
+            MinMemoryMb = 512,
+            MaxMemoryMb = 2048,
+            JvmArguments = "-XX:+UseG1GC -XX:MaxGCPauseMillis=200",
+            ProgramArguments = "nogui"
+        };
+
+        Assert(builder.Validate(settings) == null, "validate jar");
+        bool eulaThrown = false;
+        try { builder.Build(settings, eulaAccepted: false); }
+        catch (EulaRequiredException) { eulaThrown = true; }
+        Assert(eulaThrown, "EULA required exception");
+        Assert(!File.Exists(Path.Combine(dir, "eula.txt")), "eula not written without consent");
+
+        LaunchPlan plan = builder.Build(settings, eulaAccepted: true);
+        Assert(plan.IsMinecraft, "is minecraft");
+        Assert(plan.FileName == java, "java exe");
+        Assert(plan.Arguments.SequenceEqual(new[] { "-Xms512M", "-Xmx2048M", "-Dfile.encoding=UTF-8", "-Dsun.stdout.encoding=UTF-8", "-Dsun.stderr.encoding=UTF-8", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=200", "-jar", Path.Combine(dir, "server.jar"), "nogui" }), "vanilla args: " + string.Join(" | ", plan.Arguments));
+        Assert(File.ReadAllText(Path.Combine(dir, "eula.txt")).Contains("eula=true"), "eula written");
+
+        // Forge: запуск через win_args.txt и user_jvm_args.txt.
+        string forgeArgsDir = Path.Combine(dir, "libraries", "net", "minecraftforge", "forge", "1.20.1-47.2.0");
+        Directory.CreateDirectory(forgeArgsDir);
+        File.WriteAllText(Path.Combine(forgeArgsDir, "win_args.txt"), "-p library");
+        var forge = new ServerSettings
+        {
+            ServerDirectory = dir,
+            CoreType = ServerCoreType.Forge,
+            JarPath = "server.jar",
+            JavaPath = java,
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 3072,
+            JvmArguments = "-XX:+UseG1GC",
+            ProgramArguments = "nogui"
+        };
+        Assert(builder.Validate(forge) == null, "validate forge args");
+        LaunchPlan forgePlan = builder.Build(forge, eulaAccepted: true);
+        Assert(forgePlan.UsesForgeArguments, "forge uses args");
+        Assert(forgePlan.Arguments[0] == "@user_jvm_args.txt", "forge arg0");
+        Assert(forgePlan.Arguments[1].StartsWith("@libraries") && forgePlan.Arguments[1].EndsWith("win_args.txt"), "forge arg1: " + forgePlan.Arguments[1]);
+        Assert(forgePlan.Arguments[^1] == "nogui", "forge nogui");
+        Assert(!forgePlan.Arguments.Any(a => a.StartsWith("-Xmx")), "no duplicate Xmx in forge args");
+        string jvmArgs = File.ReadAllText(Path.Combine(dir, "user_jvm_args.txt"));
+        Assert(jvmArgs.Contains("-Xms1024M") && jvmArgs.Contains("-Xmx3072M") && jvmArgs.Contains("-XX:+UseG1GC") && jvmArgs.Contains("-Dfile.encoding=UTF-8") && jvmArgs.Contains("-Dsun.stdout.encoding=UTF-8"), "user_jvm_args content");
+
+        // Script: Java не требуется.
+        string script = Path.Combine(dir, "start.ps1");
+        File.WriteAllText(script, "Write-Output 'ok'");
+        var scriptSettings = new ServerSettings
+        {
+            ServerDirectory = dir,
+            CoreType = ServerCoreType.Script,
+            JarPath = "start.ps1",
+            JavaPath = "",
+            ProgramArguments = "--port 25565"
+        };
+        Assert(builder.Validate(scriptSettings) == null, "validate script without java");
+        LaunchPlan scriptPlan = builder.Build(scriptSettings, eulaAccepted: false);
+        Assert(scriptPlan.FileName.EndsWith("powershell.exe", StringComparison.OrdinalIgnoreCase), "powershell exe");
+        Assert(scriptPlan.Arguments.Contains("-File") && scriptPlan.Arguments.Contains(script), "script args");
+        Assert(scriptPlan.Arguments[^2] == "--port" && scriptPlan.Arguments[^1] == "25565", "script extra args");
+
+        // Отсутствующий JAR.
+        settings.JarPath = "missing.jar";
+        Assert(builder.Validate(settings) != null, "missing jar validation");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestSettingsService()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(Path.Combine(temp.Path, "appdata"), Path.Combine(temp.Path, "docs"));
+        paths.EnsureCreated();
+        var service = new SettingsService(paths);
+        AppSettings defaults = service.Load();
+        Assert(defaults.Server.ServerDirectory == paths.DefaultServerDirectory, "default server directory");
+
+        defaults.Server.ServerDirectory = Path.Combine(temp.Path, "srv");
+        defaults.Server.Port = 25570;
+        defaults.Server.MaxMemoryMb = 6144;
+        defaults.Telegram.Enabled = true;
+        defaults.Telegram.BotToken = "123456789:AA_test_token_value_1234567890";
+        defaults.Telegram.AdminIds.Add(42);
+        defaults.Telegram.NotificationChatIds.Add(777);
+        defaults.Telegram.ProxyType = TelegramProxyType.Socks5;
+        defaults.Telegram.ProxyHost = "127.0.0.1";
+        defaults.Telegram.ProxyPort = 11080;
+        defaults.Telegram.ProxyUsername = "proxyuser";
+        defaults.Telegram.ProxyPassword = "proxy-secret-pass";
+        service.Save(defaults);
+
+        string json = File.ReadAllText(paths.SettingsFile);
+        Assert(!json.Contains("AA_test_token_value", StringComparison.Ordinal), "raw token must not be in JSON");
+        Assert(!json.Contains("proxy-secret-pass", StringComparison.Ordinal), "raw proxy password must not be in JSON");
+        Assert(json.Contains("dpapi:"), "token protected prefix");
+        Assert(json.Contains("\"Port\": 25570") || json.Contains("\"Port\":25570"), "server settings saved");
+
+        var service2 = new SettingsService(paths);
+        AppSettings loaded = service2.Load();
+        Assert(loaded.Server.Port == 25570 && loaded.Server.MaxMemoryMb == 6144, "server settings loaded");
+        Assert(loaded.Telegram.BotToken == defaults.Telegram.BotToken, "token roundtrip");
+        Assert(loaded.Telegram.AdminIds.SequenceEqual(new long[] { 42 }), "admin ids loaded");
+        Assert(loaded.Telegram.NotificationChatIds.SequenceEqual(new long[] { 777 }), "notification ids loaded");
+        Assert(loaded.Telegram.ProxyType == TelegramProxyType.Socks5 && loaded.Telegram.ProxyHost == "127.0.0.1" && loaded.Telegram.ProxyPort == 11080, "proxy settings loaded");
+        Assert(loaded.Telegram.ProxyUsername == "proxyuser" && loaded.Telegram.ProxyPassword == "proxy-secret-pass", "proxy credentials roundtrip");
+
+        // Повреждённый файл не должен ронять загрузку.
+        File.WriteAllText(paths.SettingsFile, "{ broken json");
+        var service3 = new SettingsService(paths);
+        AppSettings fallback = service3.Load();
+        Assert(fallback.Server.Port == 25565, "fallback defaults on corrupt file");
+        Assert(Directory.GetFiles(paths.AppDataDirectory, "settings.json.corrupt-*").Length == 1, "corrupt file backed up");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestServerPropertiesService()
+    {
+        using var temp = new TempDir();
+        string dir = Path.Combine(temp.Path, "server");
+        Directory.CreateDirectory(dir);
+        // Существующий server.properties с нестандартным ключом, который приложение не должно терять.
+        File.WriteAllText(Path.Combine(dir, "server.properties"),
+            "# pack config\nlevel-name=old_world\nlevel-type=tfc\\:overworld\nallow-nether=false\nserver-port=25565\n", new UTF8Encoding(false));
+
+        var service = new ServerPropertiesService();
+        var settings = new ServerSettings { ServerDirectory = dir, Port = 25570, LevelName = "world", Motd = "Привет, мир!" };
+        Assert(service.SyncSettingsFromFile(settings), "sync returns true");
+        Assert(settings.LevelName == "old_world", "level-name read from server.properties: " + settings.LevelName);
+        Assert(settings.Port == 25565, "port read");
+
+        settings.LevelName = "Тестовый мир";
+        settings.MaxPlayers = 64;
+        settings.ViewDistance = 8;
+        settings.SimulationDistance = 8;
+        service.WriteFromSettings(settings);
+        string text = File.ReadAllText(Path.Combine(dir, "server.properties"));
+        Assert(text.Contains("level-name=\\u0422\\u0435\\u0441\\u0442\\u043e\\u0432\\u044b\\u0439 \\u043c\\u0438\\u0440"), "level-name written with unicode escapes");
+        Assert(text.Contains("allow-nether=false"), "unknown key allow-nether preserved");
+        Assert(text.Contains("level-type=tfc\\:overworld"), "unknown key level-type preserved");
+        Assert(text.Contains("max-players=64") && text.Contains("view-distance=8") && text.Contains("simulation-distance=8"), "pack fields written");
+
+        var synced = new ServerSettings { ServerDirectory = dir };
+        Assert(service.SyncSettingsFromFile(synced), "sync 2");
+        Assert(synced.LevelName == "Тестовый мир", "level-name roundtrip: " + synced.LevelName);
+        Assert(synced.MaxPlayers == 64 && synced.ViewDistance == 8, "pack fields roundtrip");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestBackupService()
+    {
+        using var temp = new TempDir();
+        string serverDir = Path.Combine(temp.Path, "server");
+        string worldDir = Path.Combine(serverDir, "world");
+        string backupDir = BackupService.GetBackupDirectory(serverDir);
+        Directory.CreateDirectory(worldDir);
+        Directory.CreateDirectory(Path.Combine(serverDir, "logs"));
+        Directory.CreateDirectory(backupDir);
+        File.WriteAllText(Path.Combine(worldDir, "level.dat"), "ORIGINAL-WORLD");
+        File.WriteAllText(Path.Combine(serverDir, "server.properties"), "server-port=25565\n");
+        File.WriteAllText(Path.Combine(serverDir, "logs", "latest.log"), "log line");
+        File.WriteAllText(Path.Combine(backupDir, "old.zip"), "not a real zip");
+
+        var service = new BackupService();
+        BackupInfo created = await service.CreateBackupAsync(serverDir, backupDir, "test", retentionCount: 0);
+        Assert(File.Exists(created.FullPath), "backup file exists");
+        Assert(created.SizeBytes > 0, "backup size");
+        using (ZipArchive zip = ZipFile.OpenRead(created.FullPath))
+        {
+            var names = zip.Entries.Select(e => e.FullName).ToList();
+            Assert(names.Contains("world/level.dat"), "world included");
+            Assert(names.Contains("server.properties"), "properties included");
+            Assert(!names.Any(n => n.StartsWith("logs/")), "logs excluded");
+            Assert(!names.Any(n => n.StartsWith("backups/")), "backups excluded");
+        }
+
+        // Восстановление перезаписывает файлы.
+        File.WriteAllText(Path.Combine(worldDir, "level.dat"), "CHANGED");
+        await service.RestoreAsync(created.FullPath, serverDir);
+        Assert(File.ReadAllText(Path.Combine(worldDir, "level.dat")) == "ORIGINAL-WORLD", "restore overwrote level.dat");
+
+        // Zip Slip: вредоносная запись не должна выйти за пределы папки сервера.
+        string evilZip = Path.Combine(temp.Path, "evil.zip");
+        using (ZipArchive evil = ZipFile.Open(evilZip, ZipArchiveMode.Create))
+        {
+            ZipArchiveEntry entry = evil.CreateEntry("../evil.txt");
+            await using StreamWriter writer = new(entry.Open());
+            await writer.WriteAsync("evil");
+        }
+        await service.RestoreAsync(evilZip, serverDir);
+        Assert(!File.Exists(Path.Combine(temp.Path, "evil.txt")), "zip slip blocked");
+
+        // Ротация.
+        string retentionDir = Path.Combine(temp.Path, "retention");
+        Directory.CreateDirectory(retentionDir);
+        await service.CreateBackupAsync(serverDir, retentionDir, "b", retentionCount: 2);
+        await Task.Delay(1100);
+        await service.CreateBackupAsync(serverDir, retentionDir, "b", retentionCount: 2);
+        await Task.Delay(1100);
+        await service.CreateBackupAsync(serverDir, retentionDir, "b", retentionCount: 2);
+        Assert(service.ListBackups(retentionDir).Count == 2, "retention keeps 2");
+        Assert(service.ListBackups(backupDir).Count == 2, "list includes old.zip + created (2 files)");
+    }
+
+    private static async Task TestMinecraftPing()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        Task serverTask = Task.Run(async () =>
+        {
+            try
+            {
+                using TcpClient client = await listener.AcceptTcpClientAsync();
+                await using NetworkStream stream = client.GetStream();
+                byte[] request = new byte[512];
+                _ = await stream.ReadAsync(request);
+                await Task.Delay(40);
+
+                const string json = "{\"version\":{\"name\":\"1.20.1\",\"protocol\":763},\"players\":{\"max\":20,\"online\":3,\"sample\":[{\"name\":\"Steve\",\"id\":\"1\"}]},\"description\":{\"text\":\"Hello \",\"extra\":[{\"text\":\"world\"}]}}";
+                using var payload = new MemoryStream();
+                WriteVarInt(payload, 0);
+                WriteString(payload, json);
+                using var packet = new MemoryStream();
+                WriteVarInt(packet, (int)payload.Length);
+                payload.Position = 0;
+                payload.CopyTo(packet);
+                await stream.WriteAsync(packet.ToArray());
+                await stream.FlushAsync();
+                await Task.Delay(100);
+            }
+            catch
+            {
+                // Клиент мог закрыть соединение.
+            }
+        });
+
+        try
+        {
+            var ping = new MinecraftPingService();
+            ServerPingResult? result = await ping.PingAsync("127.0.0.1", port);
+            Assert(result != null, "ping result");
+            Assert(result!.OnlinePlayers == 3 && result.MaxPlayers == 20, "players");
+            Assert(result.VersionName == "1.20.1", "version");
+            Assert(result.Motd == "Hello world", "motd: " + result.Motd);
+            Assert(result.SamplePlayers.SequenceEqual(new[] { "Steve" }), "sample");
+        }
+        finally
+        {
+            listener.Stop();
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+        }
+
+        // Закрытый порт: null без исключения.
+        var unused = new TcpListener(IPAddress.Loopback, 0);
+        unused.Start();
+        int closedPort = ((IPEndPoint)unused.LocalEndpoint).Port;
+        unused.Stop();
+        ServerPingResult? none = await new MinecraftPingService().PingAsync("127.0.0.1", closedPort);
+        Assert(none == null, "closed port returns null");
+    }
+
+    private static Task TestPlayerService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        string uuid = "11111111-2222-3333-4444-555555555555";
+        string playerDataDir = Path.Combine(serverDir, "world", "playerdata");
+        string teamsDir = Path.Combine(serverDir, "world", "ftbteams", "player");
+        Directory.CreateDirectory(playerDataDir);
+        Directory.CreateDirectory(teamsDir);
+
+        // Создаём playerdata с инвентарём и NBT-тегом предмета.
+        var root = new NbtCompound();
+        root.Set("XpLevel", new NbtInt(7));
+        root.Set("Health", new NbtFloat(18.5f));
+        root.Set("foodLevel", new NbtInt(16));
+        root.Set("playerGameType", new NbtInt(0));
+        var diamond = new NbtCompound();
+        diamond.Set("Slot", new NbtByte(0));
+        diamond.Set("id", new NbtString("minecraft:diamond"));
+        diamond.Set("Count", new NbtByte(5));
+        var tag = new NbtCompound();
+        tag.Set("display", new NbtCompound());
+        ((NbtCompound)tag.Get("display")!).Set("Name", new NbtString("{\"text\":\"Алмаз\"}"));
+        diamond.Set("tag", tag);
+        root.Set("Inventory", new NbtList(NbtTagType.Compound, new NbtTag[] { diamond }));
+        string datPath = Path.Combine(playerDataDir, uuid + ".dat");
+        NbtFile.Save(datPath, root);
+        File.WriteAllText(Path.Combine(teamsDir, uuid + ".snbt"), "{ player_name: \"Тестер\" }");
+
+        var service = new PlayerService(env.Settings, new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder()));
+        IReadOnlyList<PlayerRecord> players = service.GetPlayers();
+        Assert(players.Count == 1, "players count");
+        PlayerRecord player = players[0];
+        Assert(player.Name == "Тестер" && player.InventoryCount == 1 && player.XpLevel == 7 && !player.IsOnline, "player record: " + player.Name + " / " + player.InventoryCount);
+
+        PlayerInventoryData inv = service.LoadInventory(uuid);
+        Assert(inv.Items.Count == 1 && inv.Items[0].Id == "minecraft:diamond" && inv.Items[0].Count == 5 && inv.Items[0].Tag != null, "inventory load");
+
+        // Меняем количество алмазов, добавляем предмет и сохраняем.
+        var updated = new List<InventoryItem>
+        {
+            new() { Slot = 0, Id = "minecraft:diamond", Count = 12 },
+            new() { Slot = 5, Id = "minecraft:bread", Count = 3 }
+        };
+        service.SaveInventory(uuid, updated, xpLevel: 15, health: 20f, foodLevel: 20);
+        PlayerInventoryData inv2 = service.LoadInventory(uuid);
+        Assert(inv2.Items.Count == 2, "inventory save count");
+        InventoryItem dia = inv2.Items.First(i => i.Id == "minecraft:diamond");
+        Assert(dia.Count == 12 && dia.Tag != null, "existing item tag preserved and count changed");
+        Assert(inv2.Items.Any(i => i.Id == "minecraft:bread" && i.Count == 3), "new item added");
+        Assert(inv2.XpLevel == 15 && Math.Abs(inv2.Health - 20f) < 0.01f, "stats updated");
+        Assert(Directory.GetFiles(Path.Combine(serverDir, "playerdata-backups", uuid), "*.dat").Length == 1, "playerdata backup created");
+
+        bool rejected = false;
+        try { service.SaveInventory(uuid, new List<InventoryItem> { new() { Slot = 0, Id = "bad id", Count = 1 } }, 0, 20, 20); }
+        catch (InvalidOperationException) { rejected = true; }
+        Assert(rejected, "invalid item id must be rejected");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestItemIconService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        string modsDir = Path.Combine(serverDir, "mods");
+        Directory.CreateDirectory(modsDir);
+        byte[] png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==");
+
+        string jarPath = Path.Combine(modsDir, "testmod.jar");
+        using (ZipArchive zip = ZipFile.Open(jarPath, ZipArchiveMode.Create))
+        {
+            void Add(string name, byte[] bytes)
+            {
+                ZipArchiveEntry e = zip.CreateEntry(name);
+                using Stream s = e.Open();
+                s.Write(bytes, 0, bytes.Length);
+            }
+            void AddText(string name, string text) => Add(name, Encoding.UTF8.GetBytes(text));
+
+            Add("assets/testmod/textures/item/ruby.png", png);
+            AddText("assets/testmod/models/item/ruby.json", "{\"parent\":\"minecraft:item/generated\",\"textures\":{\"layer0\":\"testmod:item/ruby\"}}");
+            Add("assets/testmod/textures/block/ore.png", png);
+            AddText("assets/testmod/models/item/ore_block.json", "{\"parent\":\"testmod:block/ore_block\"}");
+            AddText("assets/testmod/models/block/ore_block.json", "{\"textures\":{\"all\":\"testmod:block/ore\"}}");
+            Add("assets/testmod/textures/item/tools/wrench.png", png);
+            AddText("assets/testmod/models/item/drum.json", "{\"parent\":\"testmod:block/machine/drum\"}");
+            AddText("assets/testmod/models/block/machine/drum.json", "{\"loader\":\"testmod:machine\",\"variants\":{\"\":{\"model\":\"testmod:block/machine/template/drum\"}}}");
+            AddText("assets/testmod/models/block/machine/template/drum.json", "{\"parent\":\"minecraft:block/cube\",\"textures\":{\"bot_side\":\"testmod:block/drum_side\"}}");
+            Add("assets/testmod/textures/block/drum_side.png", png);
+            AddText("assets/testmod/models/item/javelin.json", "{\"loader\":\"forge:separate_transforms\",\"textures\":{\"particle\":\"testmod:item/javelin\"},\"perspectives\":{\"gui\":{\"parent\":\"testmod:item/javelin_gui\"}}}");
+            AddText("assets/testmod/models/item/javelin_gui.json", "{\"parent\":\"item/generated\",\"textures\":{\"layer0\":\"testmod:item/javelin\"}}");
+            Add("assets/testmod/textures/item/javelin.png", png);
+            Add("assets/testmod/textures/item/material_sets/dull/gem.png", png);
+        }
+
+        // KubeJS-ресурсы (распакованные, вне jar) — например кастомные предметы паков.
+        string kubejsItemDir = Path.Combine(serverDir, "kubejs", "assets", "testmod", "textures", "item");
+        Directory.CreateDirectory(kubejsItemDir);
+        File.WriteAllBytes(Path.Combine(kubejsItemDir, "water_pill.png"), png);
+
+        var icons = new ItemIconService(env.Settings);
+        icons.EnsureIndexAsync(includeClientAssets: false).GetAwaiter().GetResult();
+        Assert(icons.GetIcon("testmod:ruby") != null, "icon from item model");
+        Assert(icons.GetIcon("testmod:ore_block") != null, "icon from parent block model");
+        Assert(icons.GetIcon("testmod:wrought_iron_wrench") != null, "icon from dynamic GTCEu-like tool suffix");
+        Assert(icons.GetIcon("testmod:drum") != null, "icon via variants/custom loader model");
+        Assert(icons.GetIcon("testmod:javelin") != null, "icon via forge separate_transforms perspectives.gui");
+        Assert(icons.GetIcon("testmod:coke_gem") != null, "icon from material form suffix (coke_gem → gem)");
+        Assert(icons.GetIcon("testmod:water_pill") != null, "icon from kubejs/assets loose files");
+        Assert(icons.GetIcon("testmod:missing_item") == null, "unknown item returns null");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestServerManagerScript()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out int port);
+        string script = Path.Combine(serverDir, "fake-server.cmd");
+        File.WriteAllText(script,
+            "@echo off\r\n" +
+            "echo Done (0.123s)! For help, type \"help\"\r\n" +
+            ":loop\r\n" +
+            "set \"line=\"\r\n" +
+            "set /p \"line=\"\r\n" +
+            "if not defined line goto :eof\r\n" +
+            "echo CMD:%line%\r\n" +
+            "if /i \"%line%\"==\"stop\" goto :eof\r\n" +
+            "goto loop\r\n", new UTF8Encoding(false));
+        ConfigureScript(env.Settings, serverDir, "fake-server.cmd", port);
+
+        var statuses = new ConcurrentQueue<ServerStatus>();
+        var logs = new ConcurrentQueue<LogEntry>();
+        var exits = new ConcurrentQueue<ServerExitEventArgs>();
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder());
+        manager.StatusChanged += a => statuses.Enqueue(a.NewStatus);
+        manager.LogReceived += e => logs.Enqueue(e);
+        manager.ProcessExited += e => exits.Enqueue(e);
+
+        for (int cycle = 0; cycle < 5; cycle++)
+        {
+            await manager.StartAsync();
+            await WaitUntilAsync(() => manager.Status == ServerStatus.Running, TimeSpan.FromSeconds(10), $"цикл {cycle}: сервер не перешёл в Running");
+            Assert(statuses.Contains(ServerStatus.Starting) && statuses.Contains(ServerStatus.Running), "status sequence: " + string.Join(",", statuses));
+            Assert(logs.Any(l => l.Message.Contains("Done (0.123s)!")), "Done line captured");
+
+            string marker = $"say hello{cycle}";
+            await manager.SendCommandAsync(marker);
+            await WaitUntilAsync(() => logs.Any(l => l.Message.Contains("CMD:" + marker)), TimeSpan.FromSeconds(8), $"цикл {cycle}: команда не дошла до stdin скрипта");
+            Assert(logs.Any(l => l.Level == LogLevel.Command && l.Message == "> " + marker), "command echoed to log");
+
+            int exitsBefore = exits.Count;
+            var stopwatch = Stopwatch.StartNew();
+            await manager.StopAsync();
+            stopwatch.Stop();
+            if (manager.Status != ServerStatus.Stopped || stopwatch.ElapsedMilliseconds > 4000)
+            {
+                string procInfo = "pid=null";
+                if (manager.ProcessId is int pid)
+                {
+                    try
+                    {
+                        using Process p = Process.GetProcessById(pid);
+                        procInfo = $"pid={pid} exited={p.HasExited} name={p.ProcessName}";
+                    }
+                    catch (Exception ex) { procInfo = $"pid={pid} error={ex.Message}"; }
+                }
+                Console.WriteLine($"       [debug-stop] cycle={cycle} elapsed={stopwatch.ElapsedMilliseconds}ms status={manager.Status}; {procInfo}; statuses={string.Join(",", statuses)}; exitsBefore={exitsBefore}; exitsNow={exits.Count}; logs={string.Join(" || ", logs.TakeLast(12).Select(l => l.Message))}");
+            }
+            Assert(manager.Status == ServerStatus.Stopped, $"цикл {cycle}: status stopped, получено {manager.Status}");
+            await WaitUntilAsync(() => exits.Count > exitsBefore, TimeSpan.FromSeconds(5), "нет события ProcessExited");
+            ServerExitEventArgs exit = exits.Last();
+            Assert(exit.WasRequested && exit.ExitCode == 0, $"цикл {cycle}: graceful exit");
+            Assert(manager.GetRecentLogLines(80).Any(l => l.Contains("CMD:stop")), $"цикл {cycle}: stop command reached script");
+        }
+        Assert(File.Exists(manager.LogFilePath), "log file created");
+    }
+
+    private static async Task TestServerManagerCrash()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out int port);
+        File.WriteAllText(Path.Combine(serverDir, "crash.cmd"),
+            "@echo off\r\n" +
+            "echo Fatal error: simulated crash 1>&2\r\n" +
+            "exit /b 3\r\n", new UTF8Encoding(false));
+        ConfigureScript(env.Settings, serverDir, "crash.cmd", port);
+        env.Settings.Settings.Server.AutoRestart = false;
+
+        var exits = new ConcurrentQueue<ServerExitEventArgs>();
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder());
+        manager.ProcessExited += e => exits.Enqueue(e);
+
+        await manager.StartAsync();
+        await WaitUntilAsync(() => manager.Status == ServerStatus.Crashed, TimeSpan.FromSeconds(10), "сервер не перешёл в Crashed");
+        await WaitUntilAsync(() => !exits.IsEmpty, TimeSpan.FromSeconds(5), "нет события ProcessExited");
+        exits.TryPeek(out ServerExitEventArgs? exit);
+        Assert(exit != null && !exit.WasRequested && exit.ExitCode == 3, "crash exit code 3");
+        Assert(manager.LastExitCode == 3, "LastExitCode");
+        Assert(manager.GetRecentLogLines(50).Any(l => l.Contains("Fatal error")), "stderr captured");
+        Assert(manager.Status == ServerStatus.Crashed, "stays crashed without auto-restart");
+    }
+
+    private static async Task TestJavaLocator()
+    {
+        var locator = new JavaLocator();
+        IReadOnlyList<JavaInfo> javas = await locator.DiscoverAsync();
+        if (javas.Count == 0)
+        {
+            Console.WriteLine("       (Java не найдена — проверка пропущена)");
+            return;
+        }
+        Assert(javas.All(j => File.Exists(j.Path)), "paths exist");
+        Assert(javas.Any(j => j.Major is 17 or 21), "Java 17/21 expected on this machine, found: " + string.Join(", ", javas.Select(j => j.Version)));
+        JavaInfo? recommended = JavaLocator.PickRecommended(javas, "1.20.1");
+        Assert(recommended != null && recommended.Major == 17, "Java 17 recommended for 1.20.1, got " + recommended?.Version);
+        Assert(JavaLocator.RequiredJavaMajor("1.20.6") == 21, "1.20.6 -> 21");
+        Assert(JavaLocator.RequiredJavaMajor("1.16.5") == 8, "1.16.5 -> 8");
+        Assert(JavaLocator.RequiredJavaMajor("26.4.1") == 21, "26.4.1 -> 21");
+        JavaInfo? newest = JavaLocator.PickRecommended(javas, "26.4.1");
+        Assert(newest != null && newest.Major == 21, "Java 21 recommended for 26.4.1");
+    }
+
+    private static async Task TestTelegramBotEndToEnd()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out int port);
+
+        JavaInfo? java = (await new JavaLocator().DiscoverAsync()).FirstOrDefault(j => j.Major >= 17);
+        if (java == null)
+        {
+            Console.WriteLine("       (Java 17+ не найдена — тест Telegram-бота пропущен)");
+            return;
+        }
+        await CreateFakeMinecraftJarAsync(java.Path, serverDir);
+
+        ServerSettings s = env.Settings.Settings.Server;
+        s.ServerDirectory = serverDir;
+        s.CoreType = ServerCoreType.Vanilla;
+        s.MinecraftVersion = "1.20.1";
+        s.JarPath = "fake-server.jar";
+        s.JavaPath = java.Path;
+        s.MinMemoryMb = 128;
+        s.MaxMemoryMb = 256;
+        s.JvmArguments = "";
+        s.ProgramArguments = "nogui";
+        s.Port = port;
+        s.StopTimeoutSeconds = 10;
+        s.BackupBeforeStart = false;
+        s.BackupOnStop = false;
+        s.BackupRetentionCount = 5;
+        s.AutoRestart = false;
+        s.EulaAccepted = false;
+        s.ServerDisplayName = "Тестовый сервер";
+        TelegramSettings tg = env.Settings.Settings.Telegram;
+        tg.Enabled = true;
+        tg.BotToken = "123456:TEST_TOKEN";
+        tg.AdminIds = new List<long> { 100 };
+        tg.NotificationChatIds = new List<long> { 200 };
+        tg.NotifyStartStop = true;
+        tg.NotifyPlayers = true;
+        tg.NotifyCrash = true;
+        tg.NotifyBackups = true;
+        tg.NotifyResourceAlerts = false;
+        await using var fake = new FakeTelegramApi("123456:TEST_TOKEN");
+        await fake.StartAsync();
+        await using var socks = new FakeSocks5Proxy();
+        tg.ProxyType = TelegramProxyType.Socks5;
+        tg.ProxyHost = "127.0.0.1";
+        tg.ProxyPort = socks.Port;
+        tg.ProxyUsername = "";
+        tg.ProxyPassword = "";
+        env.Settings.Save(env.Settings.Settings);
+
+        var backup = new BackupService();
+        var serverLogs = new ConcurrentQueue<LogEntry>();
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, backup, new LaunchPlanBuilder());
+        manager.LogReceived += e => serverLogs.Enqueue(e);
+        using var monitor = new SystemMonitorService(() => manager.ProcessId, () => serverDir);
+        var bot = new TelegramBotService(env.Settings, manager, monitor, backup, new NetworkAddressResolver(), env.Log, fake.ApiBase);
+        try
+        {
+            // Прямой путь (без прокси) тоже должен работать — проверяем на локальном эмуляторе Bot API.
+            BotIdentity directProbe = await bot.TestConnectionAsync("123456:TEST_TOKEN", new TelegramSettings { ProxyType = TelegramProxyType.None });
+            Assert(directProbe.Username == "craft_test_bot", "direct connection without proxy");
+
+            // Проверка токена тоже идёт через SOCKS5-прокси.
+            BotIdentity probe = await bot.TestConnectionAsync("123456:TEST_TOKEN", tg);
+            Assert(probe.Username == "craft_test_bot", "test connection through SOCKS5");
+            Assert(socks.Connections > 0, "SOCKS5 proxy was not used by TestConnection");
+
+            await bot.ApplyAsync(tg);
+            await WaitUntilAsync(() => bot.Status == BotStatus.Running, TimeSpan.FromSeconds(10), "бот не подключился через SOCKS5: " + bot.StatusDetail);
+            Assert(bot.BotUsername == "craft_test_bot", "bot username");
+            Assert(socks.Connections > 1, "SOCKS5 proxy was not used by bot polling");
+
+            // /id доступен всем.
+            fake.EnqueueMessage(555, 555, "/id");
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("555"), TimeSpan.FromSeconds(8), "нет ответа на /id");
+
+            // Не-администратор не может управлять сервером.
+            fake.EnqueueMessage(555, 555, "/startserver");
+            TelegramCall denied = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("только администраторам"), TimeSpan.FromSeconds(8), "нет отказа в доступе");
+            Assert(denied.ChatId == 555, "denied chat");
+            Assert(manager.Status == ServerStatus.Stopped, "не-админ не должен запускать сервер");
+
+            // /status администратора.
+            fake.EnqueueMessage(100, 100, "/status");
+            TelegramCall status = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Статус сервера"), TimeSpan.FromSeconds(8), "нет ответа на /status");
+            Assert(status.Text!.Contains("остановлен", StringComparison.OrdinalIgnoreCase), "status text: " + status.Text);
+
+            // Кнопочное меню и новые команды-дублёры.
+            fake.EnqueueMessage(100, 100, "/start");
+            TelegramCall mainMenu = await WaitForCallAsync(fake, c => IsAdminMessage(c, "CraftHost — панель управления"), TimeSpan.FromSeconds(8), "нет кнопочного меню /start");
+            Assert(mainMenu.ReplyMarkupHasCallback("backups") && mainMenu.ReplyMarkupHasCallback("addresses") && mainMenu.ReplyMarkupHasCallback("settings") && mainMenu.ReplyMarkupHasCallback("help") && mainMenu.ReplyMarkupHasCallback("console"), "главное меню без кнопок разделов");
+
+            fake.EnqueueMessage(100, 100, "/addresses");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Адреса для подключения") && (c.Text ?? "").Contains("Публичный IP") && (c.Text ?? "").Contains("Локальная сеть"), TimeSpan.FromSeconds(8), "нет ответа на /addresses");
+
+            fake.EnqueueMessage(100, 100, "/info");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "О сервере") && (c.Text ?? "").Contains("Online-mode") && (c.Text ?? "").Contains("Тестовый сервер"), TimeSpan.FromSeconds(8), "нет ответа на /info");
+
+            fake.EnqueueMessage(100, 100, "/help");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Помощь") && (c.Text ?? "").Contains("/backups") && (c.Text ?? "").Contains("Кнопки"), TimeSpan.FromSeconds(8), "нет справки /help");
+
+            // Экран настроек уведомлений: переключаем кнопкой и проверяем сохранение.
+            fake.EnqueueCallback(100, 100, "settings", 650);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Уведомления Telegram") && c.ReplyMarkupHasCallback("cfg:players"), TimeSpan.FromSeconds(8), "нет экрана настроек уведомлений");
+
+            fake.EnqueueCallback(100, 100, "cfg:players", 651);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasButtonText("Вход/выход игроков: ❌ выкл"), TimeSpan.FromSeconds(8), "кнопка не выключила уведомления об игроках");
+            Assert(!env.Settings.Settings.Telegram.NotifyPlayers, "NotifyPlayers не сохранён в настройках");
+
+            int playersOnCount = CountCalls(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasButtonText("Вход/выход игроков: ✅ вкл"));
+            fake.EnqueueCallback(100, 100, "cfg:players", 652);
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasButtonText("Вход/выход игроков: ✅ вкл")) > playersOnCount, TimeSpan.FromSeconds(8), "кнопка не включила уведомления об игроках");
+            Assert(env.Settings.Settings.Telegram.NotifyPlayers, "NotifyPlayers не восстановлен");
+
+            // Запуск через кнопку: сначала запрос принятия EULA.
+            fake.EnqueueCallback(100, 100, "start", 701);
+            TelegramCall eulaPrompt = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Нужно принять Minecraft EULA"), TimeSpan.FromSeconds(8), "нет предложения принять EULA");
+            Assert((eulaPrompt.ReplyMarkup ?? "").Contains("eula_accept"), "EULA keyboard missing");
+            Assert(!File.Exists(Path.Combine(serverDir, "eula.txt")), "eula.txt не должен создаваться без согласия");
+            Assert(manager.Status == ServerStatus.Stopped, "сервер не должен запускаться без EULA");
+
+            // Подтверждение EULA кнопкой запускает сервер.
+            fake.EnqueueCallback(100, 100, "eula_accept", 702);
+            await WaitUntilAsync(() => manager.Status == ServerStatus.Running, TimeSpan.FromSeconds(12), "сервер не запустился после принятия EULA");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Сервер запущен")) >= 1, TimeSpan.FromSeconds(20), "нет уведомления о запуске");
+            Assert(env.Settings.Settings.Server.EulaAccepted, "EulaAccepted не сохранён");
+            Assert(File.Exists(Path.Combine(serverDir, "eula.txt")), "eula.txt не создан");
+            TelegramCall started = fake.Calls.Last(c => IsAdminMessage(c, "Сервер запущен"));
+            Assert((started.Text!.Contains("Radmin VPN") || started.Text.Contains("Адрес для друзей")) && started.Text.Contains("Порт") && started.Text.Contains("Тестовый сервер"), "start notification content");
+            Assert(started.Text.Contains("Локальная сеть") && started.Text.Contains("На этом ПК"), "администратор должен видеть локальную сеть и 127.0.0.1");
+
+            // Друг/канал из списка уведомлений получает статус, но не может управлять сервером.
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Сервер запущен")) >= 1, TimeSpan.FromSeconds(10), "получатель уведомлений не получил сообщение о запуске");
+            TelegramCall friendStart = fake.Calls.Last(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Сервер запущен"));
+            Assert(!friendStart.Text!.Contains("Локальная сеть") && !friendStart.Text.Contains("На этом ПК") && !friendStart.Text.Contains("127.0.0.1"), "обычный получатель не должен видеть локальную сеть и localhost: " + friendStart.Text);
+            fake.EnqueueMessage(200, 200, "/stopserver");
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("только администраторам"), TimeSpan.FromSeconds(8), "получатель уведомлений не должен управлять сервером");
+            Assert(manager.Status == ServerStatus.Running, "получатель уведомлений не должен останавливать сервер");
+
+            // /cmd list доходит до консоли.
+            fake.EnqueueMessage(100, 100, "/cmd list");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Команда отправлена") && (c.Text ?? "").Contains("list"), TimeSpan.FromSeconds(8), "нет ответа на /cmd list");
+
+            // /cmd stop запрещён (чтобы не было ложного «аварийного завершения»).
+            fake.EnqueueMessage(100, 100, "/cmd stop");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Для остановки используйте кнопку"), TimeSpan.FromSeconds(8), "нет запрета /cmd stop");
+            Assert(manager.Status == ServerStatus.Running, "сервер должен продолжать работать после /cmd stop");
+            Assert(!manager.GetRecentLogLines(300).Any(l => l.Contains("CMD:stop", StringComparison.OrdinalIgnoreCase)), "stop не должен отправляться через /cmd");
+
+            // Кнопочная консоль: экран и быстрая команда.
+            fake.EnqueueCallback(100, 100, "console", 653);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Консоль сервера") && c.ReplyMarkupHasCallback("cmd:list") && c.ReplyMarkupHasCallback("cmd:save"), TimeSpan.FromSeconds(8), "нет экрана консоли с кнопками");
+
+            fake.EnqueueCallback(100, 100, "cmd:save", 654);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("save-all") && (c.Text ?? "").Contains("Команда отправлена"), TimeSpan.FromSeconds(8), "кнопка консоли не отправила save-all");
+            await WaitUntilAsync(() => manager.GetRecentLogLines(500).Any(l => l.Contains("CMD:save-all", StringComparison.OrdinalIgnoreCase)), TimeSpan.FromSeconds(8), "команда save-all не дошла до консоли");
+
+            // Кириллица через /say: JVM запускается с UTF-8, сообщение сервера подсвечивается уровнем ServerMessage.
+            fake.EnqueueMessage(100, 100, "/say Привет, мир!");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение отправлено"), TimeSpan.FromSeconds(8), "нет ответа на /say");
+            await WaitUntilAsync(() => serverLogs.Any(e => e.Message.Contains("[Server] Привет, мир!")), TimeSpan.FromSeconds(10), "кириллица /say не дошла до сервера без искажений");
+            Assert(serverLogs.Any(e => e.Message.Contains("[Server] Привет, мир!") && e.Level == LogLevel.ServerMessage), "сообщение сервера должно иметь уровень ServerMessage (для другого цвета)");
+
+            // Строки вывода help распознаются для подсветки команд.
+            fake.EnqueueMessage(100, 100, "/cmd fakehelp");
+            await WaitUntilAsync(() => serverLogs.Any(e => e.IsHelpCommand && e.HelpCommand == "/list" && (e.HelpDescription ?? "").Contains("Показать игроков")), TimeSpan.FromSeconds(10), "строка help не распознана как команда с описанием");
+            Assert(serverLogs.Any(e => e.IsHelpCommand && e.HelpCommand == "/say"), "вторая help-строка не распознана");
+
+            // Вход и выход игрока -> уведомления.
+            fake.EnqueueMessage(100, 100, "/cmd fakejoin");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Steve") && (c.Text ?? "").Contains("подключился")) >= 1, TimeSpan.FromSeconds(10), "нет уведомления о входе игрока");
+            Assert(manager.GetPlayerCount() == 1, "игрок должен быть в списке онлайн");
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && ((c.Text ?? "").Contains("Steve") || (c.Text ?? "").Contains("подключился"))), "обычный получатель не должен видеть, кто зашёл на сервер");
+
+            fake.EnqueueMessage(100, 100, "/cmd fakeleave");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Steve") && (c.Text ?? "").Contains("покинул")) >= 1, TimeSpan.FromSeconds(10), "нет уведомления о выходе игрока");
+            Assert(manager.GetPlayerCount() == 0, "игрок должен покинуть список онлайн");
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && ((c.Text ?? "").Contains("Steve") || (c.Text ?? "").Contains("покинул"))), "обычный получатель не должен видеть, кто вышел с сервера");
+
+            // Бэкап через бота + уведомление.
+            fake.EnqueueMessage(100, 100, "/backup");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Резервная копия создана")) >= 1, TimeSpan.FromSeconds(20), "нет подтверждения бэкапа");
+            Assert(Directory.GetFiles(BackupService.GetBackupDirectory(serverDir), "*.zip").Length >= 1, "zip-бэкап не создан");
+
+            // Кнопочный экран резервных копий: список, подтверждение удаления и удаление.
+            fake.EnqueueMessage(100, 100, "/backups");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Резервные копии") && c.ReplyMarkupHasCallback("bk:new"), TimeSpan.FromSeconds(8), "нет ответа на /backups");
+
+            fake.EnqueueCallback(100, 100, "backups", 655);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Резервные копии") && c.ReplyMarkupHasCallback("bk:d:0") && c.ReplyMarkupHasCallback("bk:r:0"), TimeSpan.FromSeconds(8), "нет экрана бэкапов с кнопками");
+
+            fake.EnqueueCallback(100, 100, "bk:d:0", 656);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Удалить резервную копию?") && c.ReplyMarkupHasCallback("bk:dy:0"), TimeSpan.FromSeconds(8), "нет подтверждения удаления копии");
+
+            fake.EnqueueCallback(100, 100, "bk:dy:0", 657);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("удалена"), TimeSpan.FromSeconds(8), "копия не удалена через кнопку");
+            Assert(Directory.GetFiles(BackupService.GetBackupDirectory(serverDir), "*.zip").Length == 0, "после удаления через кнопку архив остался");
+
+            // Остановка через inline-кнопку с подтверждением.
+            fake.EnqueueCallback(100, 100, "stop", 703);
+            TelegramCall confirmStop = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && (c.Text ?? "").Contains("Остановить сервер?"), TimeSpan.FromSeconds(8), "нет подтверждения остановки");
+            Assert((confirmStop.ReplyMarkup ?? "").Contains("stop_yes"), "stop confirmation keyboard");
+
+            int stoppedBefore = CountCalls(fake, c => IsAdminMessage(c, "Сервер остановлен"));
+            fake.EnqueueCallback(100, 100, "stop_yes", 704);
+            await WaitUntilAsync(() => manager.Status == ServerStatus.Stopped, TimeSpan.FromSeconds(15), "сервер не остановился по кнопке");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Сервер остановлен")) > stoppedBefore, TimeSpan.FromSeconds(10), "нет уведомления об остановке");
+
+            // /restart на остановленном сервере запускает его.
+            int startedBefore = CountCalls(fake, c => IsAdminMessage(c, "Сервер запущен"));
+            fake.EnqueueMessage(100, 100, "/restart");
+            await WaitUntilAsync(() => manager.Status == ServerStatus.Running, TimeSpan.FromSeconds(12), "сервер не запустился по /restart");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Сервер запущен")) > startedBefore, TimeSpan.FromSeconds(20), "нет уведомления после /restart");
+
+            // Перезапуск работающего сервера через кнопку с подтверждением.
+            fake.EnqueueCallback(100, 100, "restart", 705);
+            TelegramCall confirmRestart = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && (c.Text ?? "").Contains("Перезапустить сервер?"), TimeSpan.FromSeconds(8), "нет подтверждения перезапуска");
+            Assert((confirmRestart.ReplyMarkup ?? "").Contains("restart_yes"), "restart confirmation keyboard");
+
+            int startedBeforeRestart = CountCalls(fake, c => IsAdminMessage(c, "Сервер запущен"));
+            fake.EnqueueCallback(100, 100, "restart_yes", 706);
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Сервер запущен")) > startedBeforeRestart, TimeSpan.FromSeconds(25), "нет уведомления о запуске после перезапуска");
+            Assert(manager.Status == ServerStatus.Running, "сервер должен работать после перезапуска");
+
+            // /stopserver.
+            int stoppedBeforeFinal = CountCalls(fake, c => IsAdminMessage(c, "Сервер остановлен"));
+            fake.EnqueueMessage(100, 100, "/stopserver");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Сервер остановлен")) > stoppedBeforeFinal, TimeSpan.FromSeconds(15), "нет уведомления после /stopserver");
+            Assert(manager.Status == ServerStatus.Stopped, "сервер должен быть остановлен");
+        }
+        finally
+        {
+            try { await bot.StopAsync(); } catch { }
+            bot.Dispose();
+            if (manager.Status is ServerStatus.Running or ServerStatus.Starting) { try { await manager.StopAsync(); } catch { } }
+        }
+    }
+
+    private static async Task CreateFakeMinecraftJarAsync(string javaPath, string serverDirectory)
+    {
+        string buildDir = Path.Combine(Path.GetDirectoryName(serverDirectory)!, "fake-mc-build");
+        string classesDir = Path.Combine(buildDir, "classes");
+        Directory.CreateDirectory(classesDir);
+        string sourcePath = Path.Combine(buildDir, "FakeMc.java");
+        await File.WriteAllTextAsync(sourcePath, """
+            import java.io.*;
+
+            public class FakeMc {
+                public static void main(String[] args) throws Exception {
+                    System.out.println("Starting fake minecraft server");
+                    System.out.println("Done (0.123s)! For help, type \"help\"");
+                    System.out.flush();
+                    BufferedReader reader = new BufferedReader(new InputStreamReader(System.in));
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        line = line.trim();
+                        if (line.equalsIgnoreCase("stop")) {
+                            System.out.println("Stopping the server");
+                            System.out.flush();
+                            break;
+                        } else if (line.equalsIgnoreCase("list")) {
+                            System.out.println("There are 0 of a max of 20 players online:");
+                        } else if (line.equalsIgnoreCase("fakejoin")) {
+                            System.out.println("Steve joined the game");
+                        } else if (line.equalsIgnoreCase("fakeleave")) {
+                            System.out.println("Steve left the game");
+                        } else if (line.equalsIgnoreCase("fakehelp")) {
+                            System.out.println("[Server thread/INFO]: /list Показать игроков онлайн");
+                            System.out.println("[Server thread/INFO]: /say <текст> Отправить сообщение в чат");
+                        } else if (line.startsWith("say ")) {
+                            System.out.println("[Server] " + line.substring(4));
+                        } else {
+                            System.out.println("CMD:" + line);
+                        }
+                        System.out.flush();
+                    }
+                    System.out.println("Server stopped");
+                }
+            }
+            """, new UTF8Encoding(false));
+
+        await RunJavaToolAsync(javaPath, "-m", "jdk.compiler/com.sun.tools.javac.Main", "-d", classesDir, sourcePath);
+        string jarPath = Path.Combine(serverDirectory, "fake-server.jar");
+        await RunJavaToolAsync(javaPath, "-m", "jdk.jartool/sun.tools.jar.Main", "--create", "--file", jarPath, "--main-class", "FakeMc", "-C", classesDir, "FakeMc.class");
+        Assert(File.Exists(jarPath), "fake-server.jar не создан");
+    }
+
+    private static async Task RunJavaToolAsync(string javaPath, params string[] arguments)
+    {
+        var psi = new ProcessStartInfo(javaPath)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+        foreach (string argument in arguments) psi.ArgumentList.Add(argument);
+        using var process = Process.Start(psi) ?? throw new InvalidOperationException("Не удалось запустить Java-инструмент");
+        Task<string> outTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> errTask = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        string output = await outTask + await errTask;
+        if (process.ExitCode != 0) throw new InvalidOperationException($"Java-инструмент завершился с кодом {process.ExitCode}: {output}");
+    }
+
+    private static bool IsAdminMessage(TelegramCall call, string contains)
+    {
+        return call.Method == "sendMessage" && call.ChatId == 100 && (call.Text ?? "").Contains(contains, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static int CountCalls(FakeTelegramApi api, Func<TelegramCall, bool> predicate) => api.Calls.Count(predicate);
+
+    private static async Task<TelegramCall> WaitForCallAsync(FakeTelegramApi api, Func<TelegramCall, bool> predicate, TimeSpan timeout, string error)
+    {
+        DateTime end = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < end)
+        {
+            TelegramCall? found = api.Calls.LastOrDefault(predicate);
+            if (found != null) return found;
+            await Task.Delay(50);
+        }
+        string tail = string.Join(" | ", api.Calls.TakeLast(8).Select(c => $"{c.Method}:{(c.Text ?? c.RawBody).Replace("\n", " ")}"));
+        throw new TimeoutException(error + " || последние вызовы: " + tail);
+    }
+
+    private static async Task TestCoreVersionLists()
+    {
+        var service = new CoreDownloadService();
+        foreach (DownloadCore core in Enum.GetValues<DownloadCore>())
+        {
+            IReadOnlyList<string> versions = await service.GetVersionsAsync(core);
+            Assert(versions.Count > 0, $"{core}: empty list");
+            Assert(versions.Contains("1.20.1"), $"{core}: 1.20.1 missing");
+            Console.WriteLine($"       {core}: {versions.Count} версий, последняя {versions[0]}");
+        }
+    }
+
+    private static async Task TestCoreDownloads()
+    {
+        using var temp = new TempDir();
+        var service = new CoreDownloadService();
+        foreach (DownloadCore core in new[] { DownloadCore.Vanilla, DownloadCore.Purpur, DownloadCore.Fabric })
+        {
+            string dir = Path.Combine(temp.Path, core.ToString());
+            CoreDownloadResult result = await service.DownloadAsync(core, "1.20.1", dir);
+            string path = Path.Combine(dir, result.FileName);
+            Assert(File.Exists(path), $"{core}: файл не создан");
+            Assert(new FileInfo(path).Length > 10_000, $"{core}: подозрительно маленький файл");
+            byte[] header = new byte[2];
+            await using (FileStream fs = File.OpenRead(path)) await fs.ReadExactlyAsync(header);
+            Assert(header[0] == (byte)'P' && header[1] == (byte)'K', $"{core}: файл не является JAR/ZIP");
+            Console.WriteLine($"       {core}: {result.FileName} ({result.SizeBytes / 1024} КБ)");
+        }
+    }
+
+    private static async Task TestRealPaperServer()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out int port);
+        JavaInfo? java17 = (await new JavaLocator().DiscoverAsync()).FirstOrDefault(j => j.Major == 17);
+        Assert(java17 != null, "Java 17 не найдена для Paper 1.20.1");
+        Console.WriteLine($"       Java: {java17!.Path}");
+
+        var settings = env.Settings.Settings.Server;
+        settings.ServerDirectory = serverDir;
+        settings.CoreType = ServerCoreType.Paper;
+        settings.MinecraftVersion = "1.20.1";
+        settings.JavaPath = java17.Path;
+        settings.MinMemoryMb = 1024;
+        settings.MaxMemoryMb = 2048;
+        settings.JvmArguments = "-XX:+UseG1GC";
+        settings.ProgramArguments = "nogui";
+        settings.Port = port;
+        settings.StopTimeoutSeconds = 60;
+        settings.BackupBeforeStart = false;
+        settings.BackupOnStop = false;
+        settings.AutoRestart = false;
+        settings.EulaAccepted = true;
+        new ServerPropertiesService().WriteFromSettings(settings);
+
+        var download = new CoreDownloadService();
+        Console.WriteLine("       Скачиваю Paper 1.20.1 (последняя сборка)…");
+        CoreDownloadResult result = await download.DownloadAsync(DownloadCore.Paper, "1.20.1", serverDir,
+            new Progress<CoreDownloadProgress>(p => { if (p.Percent >= 100) Console.WriteLine("       " + p.Message); }));
+        settings.JarPath = result.FileName;
+        env.Settings.Save(env.Settings.Settings);
+        Console.WriteLine($"       Ядро: {result.DisplayName} ({result.SizeBytes / 1024 / 1024} МБ)");
+
+        var logs = new ConcurrentQueue<LogEntry>();
+        var exits = new ConcurrentQueue<ServerExitEventArgs>();
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder());
+        manager.LogReceived += e => logs.Enqueue(e);
+        manager.ProcessExited += e => exits.Enqueue(e);
+
+        try
+        {
+            await manager.StartAsync(eulaAccepted: true);
+            await WaitUntilAsync(() => manager.Status is ServerStatus.Running or ServerStatus.Crashed, TimeSpan.FromSeconds(240), "Paper не запустился за 240 с");
+            if (manager.Status == ServerStatus.Crashed)
+            {
+                string tail = string.Join("\n", logs.TakeLast(30).Select(l => l.Message));
+                throw new Exception("Paper завершился при запуске:\n" + tail);
+            }
+            Console.WriteLine("       Сервер готов, проверяю ping…");
+            ServerPingResult? ping = null;
+            await WaitUntilAsync(async () =>
+            {
+                ping = await new MinecraftPingService().PingAsync("127.0.0.1", port);
+                return ping != null;
+            }, TimeSpan.FromSeconds(30), "Ping не получил ответ");
+            Assert(ping != null && ping.MaxPlayers >= 1, "ping max players");
+            Console.WriteLine($"       Ping: {ping!.VersionName}, игроки {ping.OnlinePlayers}/{ping.MaxPlayers}, MOTD «{ping.Motd}»");
+
+            await manager.SendCommandAsync("list");
+            await WaitUntilAsync(() => logs.Any(l => l.Message.Contains("players online", StringComparison.OrdinalIgnoreCase) || l.Message.Contains("There are", StringComparison.OrdinalIgnoreCase)), TimeSpan.FromSeconds(15), "нет ответа на команду list");
+            await manager.SendCommandAsync("say CraftHost test");
+            await WaitUntilAsync(() => logs.Any(l => l.Message.Contains("CraftHost test")), TimeSpan.FromSeconds(10), "say не появился в логе");
+
+            await manager.StopAsync();
+            Assert(manager.Status == ServerStatus.Stopped, "Paper не остановился: " + manager.Status);
+            await WaitUntilAsync(() => !exits.IsEmpty, TimeSpan.FromSeconds(5), "нет ProcessExited");
+            exits.TryPeek(out ServerExitEventArgs? exit);
+            Assert(exit != null && exit.WasRequested && exit.ExitCode == 0, $"некорректный выход Paper: {exit?.ExitCode}");
+            Assert(File.Exists(Path.Combine(serverDir, "eula.txt")), "eula.txt создан");
+            Console.WriteLine($"       Paper корректно остановлен. Строк лога: {logs.Count}");
+        }
+        finally
+        {
+            if (manager.Status is ServerStatus.Running or ServerStatus.Starting)
+            {
+                try { await manager.StopAsync(); } catch { }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    private sealed class ManagerEnvironment
+    {
+        public required AppPaths Paths { get; init; }
+        public required SettingsService Settings { get; init; }
+        public required AppLog Log { get; init; }
+    }
+
+    private static ManagerEnvironment CreateManagerEnvironment(TempDir temp, out string serverDir, out int port)
+    {
+        string appData = Path.Combine(temp.Path, "appdata");
+        string docs = Path.Combine(temp.Path, "docs");
+        serverDir = Path.Combine(temp.Path, "server");
+        Directory.CreateDirectory(serverDir);
+        var paths = new AppPaths(appData, docs);
+        paths.EnsureCreated();
+        var settings = new SettingsService(paths);
+        settings.Load();
+        port = GetFreePort();
+        return new ManagerEnvironment { Paths = paths, Settings = settings, Log = new AppLog(paths.AppLogFile) };
+    }
+
+    private static void ConfigureScript(SettingsService service, string serverDir, string scriptName, int port)
+    {
+        ServerSettings s = service.Settings.Server;
+        s.ServerDirectory = serverDir;
+        s.CoreType = ServerCoreType.Script;
+        s.JarPath = scriptName;
+        s.ProgramArguments = "";
+        s.Port = port;
+        s.StopTimeoutSeconds = 10;
+        s.BackupBeforeStart = false;
+        s.BackupOnStop = false;
+        s.AutoRestart = false;
+        s.BackupRetentionCount = 5;
+        service.Save(service.Settings);
+    }
+
+    private static int GetFreePort()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        return port;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, TimeSpan timeout, string error)
+    {
+        DateTime end = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < end)
+        {
+            if (condition()) return;
+            await Task.Delay(50);
+        }
+        if (!condition()) throw new TimeoutException(error);
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition, TimeSpan timeout, string error)
+    {
+        DateTime end = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < end)
+        {
+            if (await condition()) return;
+            await Task.Delay(250);
+        }
+        throw new TimeoutException(error);
+    }
+
+    private static void Assert(bool condition, string message)
+    {
+        if (!condition) throw new Exception("Assertion failed: " + message);
+    }
+
+    private static void WriteVarInt(Stream stream, int value)
+    {
+        uint v = unchecked((uint)value);
+        do
+        {
+            byte b = (byte)(v & 0x7F);
+            v >>= 7;
+            if (v != 0) b |= 0x80;
+            stream.WriteByte(b);
+        } while (v != 0);
+    }
+
+    private static void WriteString(Stream stream, string value)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(value);
+        WriteVarInt(stream, bytes.Length);
+        stream.Write(bytes);
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Path { get; }
+
+        public TempDir()
+        {
+            Path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "CraftHostTests", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path);
+        }
+
+        public void Dispose()
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                try
+                {
+                    if (Directory.Exists(Path)) Directory.Delete(Path, recursive: true);
+                    return;
+                }
+                catch
+                {
+                    Thread.Sleep(200);
+                }
+            }
+        }
+    }
+}

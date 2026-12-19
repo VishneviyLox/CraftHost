@@ -1,0 +1,193 @@
+<Window x:Class="CraftHost.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:vm="clr-namespace:CraftHost.ViewModels"
+        xmlns:views="clr-namespace:CraftHost.Views"
+        Title="CraftHost"
+        Width="1380" Height="880"
+        MinWidth="1120" MinHeight="720"
+        WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        ResizeMode="CanResize"
+        Background="{StaticResource BgBrush}"
+        Icon="app.ico"
+        FontFamily="{StaticResource UiFont}"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        StateChanged="OnWindowStateChanged"
+        Closing="OnWindowClosing">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="44" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:DashboardViewModel}">
+            <views:DashboardView/>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:PlayersViewModel}">
+            <views:PlayersView/>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ConsoleViewModel}">
+            <views:ConsoleView/>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:BackupsViewModel}">
+            <views:BackupsView/>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:TelegramViewModel}">
+            <views:TelegramView/>
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:SettingsViewModel}">
+            <views:SettingsView/>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="44"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- ================= Заголовок окна ================= -->
+        <Grid Grid.Row="0" Background="{StaticResource TitleBarBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Margin="16,0,0,0" VerticalAlignment="Center">
+                <Border Width="26" Height="26" CornerRadius="8" Background="{StaticResource AccentGradient}">
+                    <TextBlock Text="&#xE768;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="#04261C" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Border>
+                <TextBlock Text="CraftHost" FontFamily="{StaticResource DisplayFont}" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                <Border Background="#16232F" CornerRadius="6" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                    <TextBlock Text="v1.0" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                </Border>
+            </StackPanel>
+
+            <Border Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Background="{Binding Status, Converter={StaticResource StatusToBrush}, ConverterParameter=Background}"
+                    CornerRadius="11" Padding="11,4">
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse Width="7" Height="7" Fill="{Binding Status, Converter={StaticResource StatusToBrush}}" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Status, Converter={StaticResource StatusToText}}"
+                               Foreground="{Binding Status, Converter={StaticResource StatusToBrush}}"
+                               FontSize="12" FontWeight="SemiBold" Margin="7,0,0,0"/>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                <Button Style="{StaticResource WindowButton}" Click="OnMinimize" Content="&#xE921;" ToolTip="Свернуть"/>
+                <Button Style="{StaticResource WindowButton}" Click="OnMaximize" ToolTip="Развернуть">
+                    <TextBlock x:Name="MaxGlyph" Text="&#xE922;" FontFamily="{StaticResource IconFont}" FontSize="10"/>
+                </Button>
+                <Button Style="{StaticResource WindowCloseButton}" Click="OnClose" Content="&#xE8BB;" ToolTip="Закрыть"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- ================= Содержимое ================= -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="238"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Боковая панель -->
+            <Border Grid.Column="0" Background="{StaticResource SidebarBrush}" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,1,0" Padding="14,20,14,16">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="УПРАВЛЕНИЕ" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" Margin="12,0,0,10"/>
+
+                    <ItemsControl Grid.Row="1" ItemsSource="{Binding NavigationItems}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <RadioButton Style="{StaticResource NavRadioButton}"
+                                             GroupName="MainNav"
+                                             Tag="{Binding Glyph}"
+                                             Content="{Binding Title}"
+                                             IsChecked="{Binding IsSelected, Mode=OneWay}"
+                                             Checked="OnNavChecked"
+                                             Command="{Binding DataContext.SelectPageCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                             CommandParameter="{Binding PageKey}"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Сводка о сервере -->
+                    <Border Grid.Row="3" Style="{StaticResource InnerCard}" Padding="14,13">
+                        <StackPanel>
+                            <TextBlock Text="ВАШ СЕРВЕР" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,10"/>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE7F8;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Width="22"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SidebarCoreText}" Foreground="{StaticResource TextBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" ToolTip="{Binding SidebarCoreText}"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE8B7;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="#FBBF24" VerticalAlignment="Center" Width="22"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SidebarWorldText}" Foreground="{StaticResource TextBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" ToolTip="Активный мир (level-name)"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE964;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource SkyBrush}" VerticalAlignment="Center" Width="22"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SidebarMemoryText}" Foreground="{StaticResource TextBrush}" FontSize="12.5"/>
+                            </Grid>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE774;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource PurpleBrush}" VerticalAlignment="Center" Width="22"/>
+                                <TextBlock Grid.Column="1" Text="{Binding SidebarJavaText}" Foreground="{StaticResource TextBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" ToolTip="{Binding SidebarJavaText}"/>
+                            </Grid>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE968;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource WarningBrush}" VerticalAlignment="Center" Width="22"/>
+                                <TextBlock Grid.Column="1" FontSize="12.5" Foreground="{StaticResource TextBrush}">
+                                    <Run Text="Порт "/><Run Text="{Binding SidebarPortText, Mode=OneWay}"/>
+                                </TextBlock>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Страница -->
+            <Grid Grid.Column="1" Background="{StaticResource BgBrush}">
+                <ContentControl Content="{Binding CurrentPage}"/>
+
+                <Border HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,26,22"
+                        Background="#14212E" BorderBrush="{Binding SnackbarBrush}" BorderThickness="1" CornerRadius="12"
+                        Padding="16,12" Visibility="{Binding SnackbarVisibility}" MaxWidth="540" Panel.ZIndex="20">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.5" Color="#000000"/>
+                    </Border.Effect>
+                    <StackPanel Orientation="Horizontal">
+                        <Ellipse Width="8" Height="8" Fill="{Binding SnackbarBrush}" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                        <TextBlock Text="{Binding SnackbarMessage}" Foreground="{StaticResource TextBrush}" FontSize="13" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

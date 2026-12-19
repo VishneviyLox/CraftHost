@@ -1,0 +1,24 @@
+namespace CraftHost.Services;
+
+/// <summary>Контейнер сервисов приложения, собираемый при старте.</summary>
+public sealed class AppServices
+{
+    public required AppPaths Paths { get; init; }
+    public required AppLog AppLog { get; init; }
+    public required SettingsService SettingsService { get; init; }
+    public required ServerPropertiesService PropertiesService { get; init; }
+    public required JavaLocator JavaLocator { get; init; }
+    public required CoreDownloadService CoreDownloadService { get; init; }
+    public required NetworkAddressResolver Addresses { get; init; }
+    public required MinecraftPingService PingService { get; init; }
+    public required BackupService BackupService { get; init; }
+    public required LaunchPlanBuilder LaunchPlanBuilder { get; init; }
+    public required ServerManager ServerManager { get; init; }
+    public required PlayerService Players { get; init; }
+    public required ItemIconService ItemIcons { get; init; }
+    public required SystemMonitorService Monitor { get; init; }
+    public required TelegramBotService TelegramBot { get; init; }
+    public required AutoStartService AutoStart { get; init; }
+    public required FirewallService Firewall { get; init; }
+    public required IDialogService Dialogs { get; init; }
+}

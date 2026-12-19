@@ -1,0 +1,667 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using System.Text.RegularExpressions;
+using System.Windows;
+using System.Windows.Media;
+using CraftHost.Infrastructure;
+using CraftHost.Models;
+using CraftHost.Services;
+
+namespace CraftHost.ViewModels;
+
+/// <summary>Слот инвентаря в сетке «как в игре»: иконка, количество, выделение.</summary>
+public sealed class InventorySlotViewModel : ObservableObject
+{
+    private string _itemId = "";
+    private int _count;
+    private ImageSource? _icon;
+    private bool _isSelected;
+
+    public int Slot { get; init; }
+    public string SlotLabel => PlayersViewModel.GetSlotLabel(Slot);
+    public string ShortLabel { get; init; } = "";
+
+    public bool HasItem => _count > 0 && !string.IsNullOrWhiteSpace(_itemId);
+    public string ItemId => _itemId;
+    public int Count => _count;
+    public string CountText => _count > 1 ? _count.ToString() : "";
+    public ImageSource? Icon => _icon;
+    public bool HasIcon => _icon != null;
+    public bool ShowLetter => HasItem && _icon == null;
+    public string IconLetter
+    {
+        get
+        {
+            string name = DisplayName;
+            return string.IsNullOrEmpty(name) ? "?" : char.ToUpperInvariant(name[0]).ToString();
+        }
+    }
+    public string DisplayName
+    {
+        get
+        {
+            string id = _itemId ?? "";
+            int colon = id.IndexOf(':');
+            string path = colon >= 0 ? id[(colon + 1)..] : id;
+            if (string.IsNullOrWhiteSpace(path)) return "";
+            string pretty = path.Replace('_', ' ');
+            return char.ToUpperInvariant(pretty[0]) + pretty[1..];
+        }
+    }
+
+    public string Tooltip => HasItem
+        ? $"{DisplayName} ×{_count}\n{_itemId}\nСлот {Slot} · {SlotLabel}"
+        : $"Пусто · слот {Slot} · {SlotLabel}";
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+
+    public void SetItem(string id, int count, ImageSource? icon)
+    {
+        _itemId = id;
+        _count = count;
+        _icon = icon;
+        NotifyAll();
+    }
+
+    public void Clear()
+    {
+        _itemId = "";
+        _count = 0;
+        _icon = null;
+        NotifyAll();
+    }
+
+    private void NotifyAll()
+    {
+        OnPropertyChanged(nameof(HasItem));
+        OnPropertyChanged(nameof(ItemId));
+        OnPropertyChanged(nameof(Count));
+        OnPropertyChanged(nameof(CountText));
+        OnPropertyChanged(nameof(Icon));
+        OnPropertyChanged(nameof(HasIcon));
+        OnPropertyChanged(nameof(ShowLetter));
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(IconLetter));
+        OnPropertyChanged(nameof(Tooltip));
+    }
+}
+
+public sealed partial class PlayersViewModel : ObservableObject, IDisposable
+{
+    private readonly MainViewModel _main;
+    private readonly ServerManager _server;
+    private readonly PlayerService _players;
+    private readonly ItemIconService _itemIcons;
+    private readonly IDialogService _dialogs;
+
+    private PlayerRecord? _selectedPlayer;
+    private string _searchText = "";
+    private bool _onlineOnly;
+    private int _onlineCount;
+    private int _totalCount;
+
+    private bool _selectedIsOnline;
+    private bool _selectedIsBanned;
+    private bool _selectedIsOp;
+    private bool _selectedIsWhitelisted;
+    private bool _selectedHasData;
+    private string _selectedName = "";
+    private string _selectedUuid = "";
+    private string _selectedFlagsText = "";
+    private string _selectedLastSeenText = "";
+    private string _selectedInventoryText = "";
+    private string _selectedGameModeName = "";
+    private string _selectedXpLevelText = "";
+    private string _selectedHealthText = "";
+    private string _selectedFoodText = "";
+    private string _selectedGameMode = "survival";
+
+    private bool _isInventoryOpen;
+    private string _inventoryTitle = "";
+    private string _inventoryXpText = "0";
+    private string _inventoryHealthText = "20";
+    private string _inventoryFoodText = "20";
+    private string _inventoryStatusText = "";
+    private InventorySlotViewModel? _selectedSlot;
+    private string _editItemId = "";
+    private string _editItemCount = "1";
+
+    public ObservableCollection<PlayerRecord> Players { get; } = new();
+    public ObservableCollection<InventorySlotViewModel> ArmorSlots { get; } = new();
+    public ObservableCollection<InventorySlotViewModel> OffhandSlots { get; } = new();
+    public ObservableCollection<InventorySlotViewModel> MainSlots { get; } = new();
+    public ObservableCollection<InventorySlotViewModel> HotbarSlots { get; } = new();
+    public ObservableCollection<InventorySlotViewModel> ExtraSlots { get; } = new();
+
+    public IReadOnlyList<string> GameModeOptions { get; } = ["survival", "creative", "adventure", "spectator"];
+
+    public string SearchText
+    {
+        get => _searchText;
+        set
+        {
+            if (SetProperty(ref _searchText, value)) Refresh();
+        }
+    }
+
+    public bool OnlineOnly
+    {
+        get => _onlineOnly;
+        set
+        {
+            if (SetProperty(ref _onlineOnly, value)) Refresh();
+        }
+    }
+
+    public int OnlineCount { get => _onlineCount; private set { if (SetProperty(ref _onlineCount, value)) OnPropertyChanged(nameof(SummaryText)); } }
+    public int TotalCount { get => _totalCount; private set { if (SetProperty(ref _totalCount, value)) OnPropertyChanged(nameof(SummaryText)); } }
+    public string SummaryText => $"Онлайн: {OnlineCount} · Всего в мире: {TotalCount}";
+    public bool HasPlayers => Players.Count > 0;
+
+    public PlayerRecord? SelectedPlayer
+    {
+        get => _selectedPlayer;
+        set
+        {
+            if (!SetProperty(ref _selectedPlayer, value)) return;
+            ApplySelectedPlayer(value);
+        }
+    }
+
+    public bool SelectedIsOnline { get => _selectedIsOnline; private set { if (SetProperty(ref _selectedIsOnline, value)) { OnPropertyChanged(nameof(SelectedStatusText)); RefreshCommands(); } } }
+    public bool SelectedIsBanned { get => _selectedIsBanned; private set { if (SetProperty(ref _selectedIsBanned, value)) { OnPropertyChanged(nameof(BanButtonText)); OnPropertyChanged(nameof(SelectedStatusText)); } } }
+    public bool SelectedIsOp { get => _selectedIsOp; private set { if (SetProperty(ref _selectedIsOp, value)) OnPropertyChanged(nameof(OpButtonText)); } }
+    public bool SelectedIsWhitelisted { get => _selectedIsWhitelisted; private set { if (SetProperty(ref _selectedIsWhitelisted, value)) OnPropertyChanged(nameof(WhitelistButtonText)); } }
+    public bool SelectedHasData { get => _selectedHasData; private set { if (SetProperty(ref _selectedHasData, value)) RefreshCommands(); } }
+    public string SelectedName { get => _selectedName; private set => SetProperty(ref _selectedName, value); }
+    public string SelectedUuid { get => _selectedUuid; private set => SetProperty(ref _selectedUuid, value); }
+    public string SelectedFlagsText { get => _selectedFlagsText; private set => SetProperty(ref _selectedFlagsText, value); }
+    public string SelectedLastSeenText { get => _selectedLastSeenText; private set => SetProperty(ref _selectedLastSeenText, value); }
+    public string SelectedInventoryText { get => _selectedInventoryText; private set => SetProperty(ref _selectedInventoryText, value); }
+    public string SelectedGameModeName { get => _selectedGameModeName; private set => SetProperty(ref _selectedGameModeName, value); }
+    public string SelectedXpLevelText { get => _selectedXpLevelText; private set => SetProperty(ref _selectedXpLevelText, value); }
+    public string SelectedHealthText { get => _selectedHealthText; private set => SetProperty(ref _selectedHealthText, value); }
+    public string SelectedFoodText { get => _selectedFoodText; private set => SetProperty(ref _selectedFoodText, value); }
+    public string SelectedGameMode { get => _selectedGameMode; set => SetProperty(ref _selectedGameMode, value); }
+    public string SelectedStatusText => SelectedIsOnline ? "В сети" : SelectedIsBanned ? "Заблокирован" : "Не в сети";
+    public string BanButtonText => SelectedIsBanned ? "Разбанить" : "Забанить";
+    public string OpButtonText => SelectedIsOp ? "Снять OP" : "Выдать OP";
+    public string WhitelistButtonText => SelectedIsWhitelisted ? "Убрать из whitelist" : "Добавить в whitelist";
+
+    public bool IsInventoryOpen { get => _isInventoryOpen; private set => SetProperty(ref _isInventoryOpen, value); }
+    public string InventoryTitle { get => _inventoryTitle; private set => SetProperty(ref _inventoryTitle, value); }
+    public string InventoryXpText { get => _inventoryXpText; set => SetProperty(ref _inventoryXpText, value); }
+    public string InventoryHealthText { get => _inventoryHealthText; set => SetProperty(ref _inventoryHealthText, value); }
+    public string InventoryFoodText { get => _inventoryFoodText; set => SetProperty(ref _inventoryFoodText, value); }
+    public string InventoryStatusText { get => _inventoryStatusText; private set => SetProperty(ref _inventoryStatusText, value); }
+    public bool HasExtraSlots => ExtraSlots.Count > 0;
+
+    public InventorySlotViewModel? SelectedSlot
+    {
+        get => _selectedSlot;
+        private set
+        {
+            if (_selectedSlot != null) _selectedSlot.IsSelected = false;
+            if (!SetProperty(ref _selectedSlot, value)) return;
+            if (_selectedSlot != null) _selectedSlot.IsSelected = true;
+            OnPropertyChanged(nameof(HasSelectedSlot));
+            OnPropertyChanged(nameof(EditorTitle));
+            RefreshInventoryCommands();
+        }
+    }
+
+    public bool HasSelectedSlot => SelectedSlot != null;
+    public string EditorTitle => SelectedSlot == null ? "Выберите слот в инвентаре" : $"Слот {SelectedSlot.Slot} · {SelectedSlot.SlotLabel}";
+    public string EditItemId { get => _editItemId; set => SetProperty(ref _editItemId, value); }
+    public string EditItemCount { get => _editItemCount; set => SetProperty(ref _editItemCount, value); }
+
+    public RelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand KickCommand { get; }
+    public AsyncRelayCommand BanToggleCommand { get; }
+    public AsyncRelayCommand OpToggleCommand { get; }
+    public AsyncRelayCommand WhitelistToggleCommand { get; }
+    public AsyncRelayCommand ApplyGameModeCommand { get; }
+    public AsyncRelayCommand OpenInventoryCommand { get; }
+    public RelayCommand CloseInventoryCommand { get; }
+    public AsyncRelayCommand SaveInventoryCommand { get; }
+    public RelayCommand<InventorySlotViewModel> SelectSlotCommand { get; }
+    public RelayCommand ApplySlotCommand { get; }
+    public RelayCommand ClearSlotCommand { get; }
+    public RelayCommand AddToFreeSlotCommand { get; }
+
+    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, ItemIconService itemIcons, IDialogService dialogs)
+    {
+        _main = main;
+        _server = server;
+        _players = players;
+        _itemIcons = itemIcons;
+        _dialogs = dialogs;
+
+        BuildEmptyGrid();
+
+        RefreshCommand = new RelayCommand(Refresh);
+        KickCommand = new AsyncRelayCommand(KickAsync, () => SelectedIsOnline && CanRunCommands);
+        BanToggleCommand = new AsyncRelayCommand(BanToggleAsync, () => SelectedPlayer != null && CanRunCommands);
+        OpToggleCommand = new AsyncRelayCommand(OpToggleAsync, () => SelectedPlayer != null && CanRunCommands);
+        WhitelistToggleCommand = new AsyncRelayCommand(WhitelistToggleAsync, () => SelectedPlayer != null && CanRunCommands);
+        ApplyGameModeCommand = new AsyncRelayCommand(ApplyGameModeAsync, () => SelectedPlayer != null && CanRunCommands);
+        OpenInventoryCommand = new AsyncRelayCommand(OpenInventoryAsync, () => SelectedPlayer != null && SelectedHasData && !SelectedIsOnline && _server.Status is not (ServerStatus.Starting or ServerStatus.Stopping));
+        CloseInventoryCommand = new RelayCommand(CloseInventory);
+        SaveInventoryCommand = new AsyncRelayCommand(SaveInventoryAsync);
+        SelectSlotCommand = new RelayCommand<InventorySlotViewModel>(slot => { if (slot != null) SelectSlot(slot); });
+        ApplySlotCommand = new RelayCommand(ApplySlot, () => SelectedSlot != null);
+        ClearSlotCommand = new RelayCommand(ClearSlot, () => SelectedSlot is { HasItem: true });
+        AddToFreeSlotCommand = new RelayCommand(AddToFreeSlot);
+
+        _server.StatusChanged += OnServerChanged;
+        _server.PlayerJoined += OnPlayerChanged;
+        _server.PlayerLeft += OnPlayerChanged;
+        Refresh();
+    }
+
+    private bool CanRunCommands => _server.Status is ServerStatus.Running or ServerStatus.Starting;
+
+    private void OnServerChanged(ServerStatusChangedEventArgs args)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            RefreshCommands();
+            if (args.NewStatus is ServerStatus.Running or ServerStatus.Stopped or ServerStatus.Crashed) Refresh();
+        });
+    }
+
+    private void OnPlayerChanged(string _)
+    {
+        Application.Current?.Dispatcher.BeginInvoke(Refresh);
+    }
+
+    public void Refresh()
+    {
+        string? selectedUuid = SelectedPlayer?.Uuid;
+        IReadOnlyList<PlayerRecord> all = _players.GetPlayers();
+        OnlineCount = all.Count(p => p.IsOnline);
+        TotalCount = all.Count;
+
+        IEnumerable<PlayerRecord> filtered = all;
+        if (OnlineOnly) filtered = filtered.Where(p => p.IsOnline);
+        if (!string.IsNullOrWhiteSpace(SearchText))
+            filtered = filtered.Where(p => p.Name.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase) || p.Uuid.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        Players.Clear();
+        foreach (PlayerRecord p in filtered) Players.Add(p);
+        OnPropertyChanged(nameof(HasPlayers));
+
+        PlayerRecord? match = selectedUuid == null ? null : Players.FirstOrDefault(p => string.Equals(p.Uuid, selectedUuid, StringComparison.OrdinalIgnoreCase));
+        if (match == null && selectedUuid != null) SelectedPlayer = null;
+        else if (match != null)
+        {
+            // Присваиваем заново, чтобы обновить карточку (онлайн-статус, инвентарь и т.д.).
+            _selectedPlayer = null;
+            SelectedPlayer = match;
+        }
+        RefreshCommands();
+    }
+
+    private void ApplySelectedPlayer(PlayerRecord? p)
+    {
+        if (p == null)
+        {
+            SelectedIsOnline = false;
+            SelectedIsBanned = false;
+            SelectedIsOp = false;
+            SelectedIsWhitelisted = false;
+            SelectedHasData = false;
+            SelectedName = "";
+            SelectedUuid = "";
+            SelectedFlagsText = "";
+            SelectedLastSeenText = "";
+            SelectedInventoryText = "";
+            SelectedGameModeName = "";
+            SelectedXpLevelText = "";
+            SelectedHealthText = "";
+            SelectedFoodText = "";
+            return;
+        }
+
+        SelectedIsOnline = p.IsOnline;
+        SelectedIsBanned = p.IsBanned;
+        SelectedIsOp = p.IsOp;
+        SelectedIsWhitelisted = p.IsWhitelisted;
+        SelectedHasData = p.HasData;
+        SelectedName = p.Name;
+        SelectedUuid = p.Uuid;
+        SelectedFlagsText = p.FlagsText;
+        SelectedLastSeenText = p.LastSeenText;
+        SelectedInventoryText = p.InventoryText;
+        SelectedGameModeName = p.GameModeName;
+        SelectedXpLevelText = p.HasData ? p.XpLevel.ToString() : "—";
+        SelectedHealthText = p.HasData ? p.Health.ToString("0.#", CultureInfo.InvariantCulture) : "—";
+        SelectedFoodText = p.HasData ? p.FoodLevel.ToString() : "—";
+        SelectedGameMode = p.GameType switch { 1 => "creative", 2 => "adventure", 3 => "spectator", _ => "survival" };
+        RefreshCommands();
+    }
+
+    private void RefreshCommands()
+    {
+        KickCommand.RaiseCanExecuteChanged();
+        BanToggleCommand.RaiseCanExecuteChanged();
+        OpToggleCommand.RaiseCanExecuteChanged();
+        WhitelistToggleCommand.RaiseCanExecuteChanged();
+        ApplyGameModeCommand.RaiseCanExecuteChanged();
+        OpenInventoryCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RefreshInventoryCommands()
+    {
+        ApplySlotCommand.RaiseCanExecuteChanged();
+        ClearSlotCommand.RaiseCanExecuteChanged();
+    }
+
+    private async Task<bool> EnsureServerRunningAsync()
+    {
+        if (CanRunCommands) return true;
+        await _dialogs.AlertAsync("Сервер не запущен", "Команды управления игроком доступны только на запущенном сервере. Запустите сервер и повторите попытку.");
+        return false;
+    }
+
+    private async Task RunCommandAsync(string command, string successMessage)
+    {
+        try
+        {
+            await _server.SendCommandAsync(command);
+            _main.Notify(successMessage, SnackbarKind.Success);
+            await Task.Delay(700);
+            Refresh();
+        }
+        catch (Exception ex)
+        {
+            await _dialogs.AlertAsync("Не удалось выполнить команду", ex.Message);
+        }
+    }
+
+    private async Task KickAsync()
+    {
+        if (SelectedPlayer == null || !await EnsureServerRunningAsync()) return;
+        bool ok = await _dialogs.ConfirmAsync("Кикнуть игрока?", $"Кикнуть игрока {SelectedPlayer.Name} с сервера?\nЕго инвентарь и прогресс сохранятся.", "Кикнуть", "Отмена");
+        if (!ok) return;
+        await RunCommandAsync($"kick {SelectedPlayer.Name} Кикнут администратором", $"Игрок {SelectedPlayer.Name} кикнут.");
+    }
+
+    private async Task BanToggleAsync()
+    {
+        if (SelectedPlayer == null || !await EnsureServerRunningAsync()) return;
+        string name = SelectedPlayer.Name;
+        if (SelectedIsBanned)
+        {
+            bool ok = await _dialogs.ConfirmAsync("Разбанить игрока?", $"Снять блокировку с игрока {name}?", "Разбанить", "Отмена");
+            if (!ok) return;
+            await RunCommandAsync($"pardon {name}", $"Игрок {name} разбанен.");
+        }
+        else
+        {
+            bool ok = await _dialogs.ConfirmAsync("Забанить игрока?", $"Заблокировать игрока {name} на сервере?\nОн не сможет подключаться, пока вы не разбаните его.", "Забанить", "Отмена");
+            if (!ok) return;
+            await RunCommandAsync($"ban {name} Заблокирован администратором", $"Игрок {name} забанен.");
+        }
+    }
+
+    private async Task OpToggleAsync()
+    {
+        if (SelectedPlayer == null || !await EnsureServerRunningAsync()) return;
+        string name = SelectedPlayer.Name;
+        if (SelectedIsOp) await RunCommandAsync($"deop {name}", $"Игрок {name} больше не оператор.");
+        else await RunCommandAsync($"op {name}", $"Игрок {name} назначен оператором.");
+    }
+
+    private async Task WhitelistToggleAsync()
+    {
+        if (SelectedPlayer == null || !await EnsureServerRunningAsync()) return;
+        string name = SelectedPlayer.Name;
+        if (SelectedIsWhitelisted) await RunCommandAsync($"whitelist remove {name}", $"Игрок {name} убран из whitelist.");
+        else await RunCommandAsync($"whitelist add {name}", $"Игрок {name} добавлен в whitelist.");
+    }
+
+    private async Task ApplyGameModeAsync()
+    {
+        if (SelectedPlayer == null || !await EnsureServerRunningAsync()) return;
+        await RunCommandAsync($"gamemode {SelectedGameMode} {SelectedPlayer.Name}", $"Режим игры {SelectedPlayer.Name} изменён на {SelectedGameMode}.");
+    }
+
+    // ─────────────────────────── Инвентарь ───────────────────────────
+
+    private void BuildEmptyGrid()
+    {
+        ArmorSlots.Clear();
+        OffhandSlots.Clear();
+        MainSlots.Clear();
+        HotbarSlots.Clear();
+        ExtraSlots.Clear();
+
+        // Порядок сверху вниз как в окне инвентаря Minecraft.
+        foreach ((int slot, string label) in new[] { (103, "Шлем"), (102, "Нагрудник"), (101, "Штаны"), (100, "Ботинки") })
+            ArmorSlots.Add(new InventorySlotViewModel { Slot = slot, ShortLabel = label });
+        OffhandSlots.Add(new InventorySlotViewModel { Slot = -106, ShortLabel = "Левая рука" });
+        for (int slot = 9; slot <= 35; slot++)
+            MainSlots.Add(new InventorySlotViewModel { Slot = slot, ShortLabel = $"Инвентарь {slot - 8}" });
+        for (int slot = 0; slot <= 8; slot++)
+            HotbarSlots.Add(new InventorySlotViewModel { Slot = slot, ShortLabel = $"Хотбар {slot + 1}" });
+        OnPropertyChanged(nameof(HasExtraSlots));
+    }
+
+    private IEnumerable<InventorySlotViewModel> AllSlots => ArmorSlots.Concat(OffhandSlots).Concat(MainSlots).Concat(HotbarSlots).Concat(ExtraSlots);
+
+    private InventorySlotViewModel? FindSlot(int slot) => AllSlots.FirstOrDefault(s => s.Slot == slot);
+
+    private static bool IsStandardSlot(int slot) => slot is >= 0 and <= 35 or 100 or 101 or 102 or 103 or -106;
+
+    private void SelectSlot(InventorySlotViewModel slot)
+    {
+        SelectedSlot = slot;
+        if (slot.HasItem)
+        {
+            EditItemId = slot.ItemId;
+            EditItemCount = slot.Count.ToString();
+            InventoryStatusText = $"Выбран слот {slot.Slot} ({slot.SlotLabel}): {slot.DisplayName} ×{slot.Count}. Измените ID или количество и нажмите «Применить».";
+        }
+        else
+        {
+            EditItemCount = "1";
+            InventoryStatusText = $"Выбран пустой слот {slot.Slot} ({slot.SlotLabel}). Введите ID предмета и нажмите «Применить».";
+        }
+    }
+
+    private bool TryValidateEditor(out string id, out int count)
+    {
+        id = (EditItemId ?? "").Trim().ToLowerInvariant();
+        count = 0;
+        if (!ItemIdRegex().IsMatch(id))
+        {
+            InventoryStatusText = "Некорректный ID предмета. Пример: minecraft:diamond, gtceu:wrought_iron_wrench или tfc:metal/shield/blue_steel.";
+            return false;
+        }
+        if (!int.TryParse((EditItemCount ?? "").Trim(), out count) || count is < 1 or > 64)
+        {
+            InventoryStatusText = "Количество должно быть целым числом от 1 до 64.";
+            return false;
+        }
+        return true;
+    }
+
+    private void ApplySlot()
+    {
+        if (SelectedSlot == null) return;
+        if (!TryValidateEditor(out string id, out int count)) return;
+        ImageSource? icon = _itemIcons.GetIcon(id);
+        SelectedSlot.SetItem(id, count, icon);
+        RefreshInventoryCommands();
+        InventoryStatusText = icon != null
+            ? $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}): {SelectedSlot.DisplayName} ×{count}. Иконка взята из ресурсов сборки."
+            : $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}): {id} ×{count}. Иконка для этого ID в сборке не найдена — будет показана буква.";
+    }
+
+    private void ClearSlot()
+    {
+        if (SelectedSlot == null) return;
+        SelectedSlot.Clear();
+        RefreshInventoryCommands();
+        InventoryStatusText = $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}) очищен.";
+    }
+
+    private void AddToFreeSlot()
+    {
+        if (!TryValidateEditor(out string id, out int count)) return;
+        InventorySlotViewModel? free = HotbarSlots.Concat(MainSlots).FirstOrDefault(s => !s.HasItem);
+        if (free == null)
+        {
+            InventoryStatusText = "Свободных слотов в хотбаре и инвентаре нет — выберите слот и замените предмет вручную.";
+            return;
+        }
+        ImageSource? icon = _itemIcons.GetIcon(id);
+        free.SetItem(id, count, icon);
+        SelectSlot(free);
+        InventoryStatusText = $"Предмет {free.DisplayName} ×{count} добавлен в слот {free.Slot} ({free.SlotLabel}).";
+    }
+
+    private async Task OpenInventoryAsync()
+    {
+        if (SelectedPlayer == null) return;
+        if (SelectedIsOnline)
+        {
+            await _dialogs.AlertAsync("Игрок в сети", "Инвентарь онлайн-игрока нельзя менять из файла: сервер перезапишет изменения при сохранении. Кикните игрока или остановите сервер, затем откройте инвентарь снова.");
+            return;
+        }
+        if (_server.Status is ServerStatus.Starting or ServerStatus.Stopping)
+        {
+            await _dialogs.AlertAsync("Подождите", "Дождитесь завершения запуска или остановки сервера.");
+            return;
+        }
+        if (!SelectedHasData)
+        {
+            await _dialogs.AlertAsync("Нет данных игрока", "Для этого игрока не найден файл playerdata — редактировать инвентарь нечего.");
+            return;
+        }
+
+        try
+        {
+            _main.Notify("Загружаю иконки предметов из ресурсов сборки…", SnackbarKind.Info);
+            await _itemIcons.EnsureIndexAsync(includeClientAssets: true);
+            PlayerInventoryData data = _players.LoadInventory(SelectedPlayer.Uuid);
+            // Заранее загружаем иконки в фоне (BitmapImage замораживается и безопасен для UI-потока).
+            List<string> ids = data.Items.Select(i => i.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            await Task.Run(() => { foreach (string id in ids) _itemIcons.GetIcon(id); });
+
+            BuildEmptyGrid();
+            SelectedSlot = null;
+            foreach (InventoryItem item in data.Items)
+            {
+                InventorySlotViewModel? slot = FindSlot(item.Slot);
+                if (slot == null)
+                {
+                    slot = new InventorySlotViewModel { Slot = item.Slot, ShortLabel = $"Слот {item.Slot}" };
+                    ExtraSlots.Add(slot);
+                }
+                slot.SetItem(item.Id, item.Count, _itemIcons.GetIcon(item.Id));
+            }
+            OnPropertyChanged(nameof(HasExtraSlots));
+
+            InventoryTitle = $"Инвентарь: {data.Name}";
+            InventoryXpText = data.XpLevel.ToString();
+            InventoryHealthText = data.Health.ToString("0.#", CultureInfo.InvariantCulture);
+            InventoryFoodText = data.FoodLevel.ToString();
+            EditItemId = "";
+            EditItemCount = "1";
+            InventoryStatusText = $"Предметов: {data.Items.Count}. Нажмите на слот, чтобы изменить или удалить предмет, либо выберите пустой слот и добавьте новый. Иконки берутся из ресурсов сборки.";
+            IsInventoryOpen = true;
+        }
+        catch (Exception ex)
+        {
+            await _dialogs.AlertAsync("Не удалось открыть инвентарь", ex.Message);
+        }
+    }
+
+    private void CloseInventory()
+    {
+        IsInventoryOpen = false;
+        SelectedSlot = null;
+    }
+
+    private async Task SaveInventoryAsync()
+    {
+        if (SelectedPlayer == null) return;
+        var items = new List<InventoryItem>();
+        foreach (InventorySlotViewModel slot in AllSlots)
+        {
+            if (!slot.HasItem) continue;
+            string id = slot.ItemId.Trim().ToLowerInvariant();
+            if (!ItemIdRegex().IsMatch(id))
+            {
+                InventoryStatusText = $"Некорректный ID предмета в слоте {slot.Slot}: «{slot.ItemId}».";
+                return;
+            }
+            if (slot.Count is < 1 or > 64)
+            {
+                InventoryStatusText = $"Количество в слоте {slot.Slot} должно быть от 1 до 64.";
+                return;
+            }
+            items.Add(new InventoryItem { Slot = slot.Slot, Id = id, Count = slot.Count });
+        }
+
+        if (!int.TryParse((InventoryXpText ?? "").Trim(), out int xp) || xp is < 0 or > 100000)
+        {
+            InventoryStatusText = "Уровень опыта должен быть целым числом от 0 до 100000.";
+            return;
+        }
+        if (!float.TryParse((InventoryHealthText ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float health) || health is < 1 or > 1024)
+        {
+            InventoryStatusText = "Здоровье должно быть числом от 1 до 1024 (обычно 20).";
+            return;
+        }
+        if (!int.TryParse((InventoryFoodText ?? "").Trim(), out int food) || food is < 0 or > 20)
+        {
+            InventoryStatusText = "Голод (foodLevel) должен быть от 0 до 20.";
+            return;
+        }
+
+        try
+        {
+            _players.SaveInventory(SelectedPlayer.Uuid, items, xp, health, food);
+            IsInventoryOpen = false;
+            SelectedSlot = null;
+            _main.Notify($"Инвентарь игрока {SelectedPlayer.Name} сохранён.", SnackbarKind.Success);
+            Refresh();
+        }
+        catch (Exception ex)
+        {
+            InventoryStatusText = "Ошибка сохранения: " + ex.Message;
+            await _dialogs.AlertAsync("Не удалось сохранить инвентарь", ex.Message);
+        }
+    }
+
+    public static string GetSlotLabel(int slot) => slot switch
+    {
+        >= 0 and <= 8 => $"Хотбар {slot + 1}",
+        >= 9 and <= 35 => $"Инвентарь {slot - 8}",
+        100 => "Ботинки",
+        101 => "Штаны",
+        102 => "Нагрудник",
+        103 => "Шлем",
+        -106 => "Левая рука",
+        _ => $"Слот {slot}"
+    };
+
+    [GeneratedRegex(@"^[a-z0-9_.-]+:[a-z0-9_./-]+$")]
+    private static partial Regex ItemIdRegex();
+
+    public void OnNavigatedTo() => Refresh();
+
+    public void Dispose()
+    {
+        _server.StatusChanged -= OnServerChanged;
+        _server.PlayerJoined -= OnPlayerChanged;
+        _server.PlayerLeft -= OnPlayerChanged;
+    }
+}
