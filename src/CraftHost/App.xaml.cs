@@ -67,7 +67,11 @@ public partial class App : Application
             var addresses = new NetworkAddressResolver();
             var pingService = new MinecraftPingService();
             var coreDownloadService = new CoreDownloadService();
-            var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog);
+            var banService = new BanService(settingsService, serverManager);
+            var scheduler = new SchedulerService(settingsService, serverManager, paths);
+            var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog, bans: banService);
+            scheduler.TelegramBroadcast = text => telegramBot.BroadcastToAllAsync(text);
+            telegramBot.AttachScheduler(scheduler);
             var autoStart = new AutoStartService(appLog);
             var firewall = new FirewallService();
             var blueMap = new BlueMapService(settingsService, addresses, javaLocator);
@@ -87,8 +91,11 @@ public partial class App : Application
                 LaunchPlanBuilder = launchBuilder,
                 ServerManager = serverManager,
                 Players = new PlayerService(settingsService, serverManager),
+                Bans = banService,
                 ItemIcons = new ItemIconService(settingsService),
+                ItemCatalog = new ItemCatalogService(settingsService),
                 BlueMap = blueMap,
+                Scheduler = scheduler,
                 Monitor = monitor,
                 TelegramBot = telegramBot,
                 AutoStart = autoStart,

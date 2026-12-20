@@ -48,6 +48,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public DashboardViewModel Dashboard { get; }
     public PlayersViewModel Players { get; }
     public MapViewModel Map { get; }
+    public SchedulerViewModel Scheduler { get; }
     public SettingsViewModel Settings { get; }
     public BackupsViewModel Backups { get; }
     public TelegramViewModel Telegram { get; }
@@ -105,8 +106,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Console = new ConsoleViewModel(_server, Notify);
         Dashboard = new DashboardViewModel(this, services.Monitor, _server, Console, _settingsService, services.Addresses, services.PingService, services.Firewall, _dialogs);
-        Players = new PlayersViewModel(this, _server, services.Players, services.ItemIcons, _dialogs);
+        Players = new PlayersViewModel(this, _server, services.Players, services.Bans, services.ItemIcons, services.ItemCatalog, _dialogs);
         Map = new MapViewModel(this, _server, services.BlueMap, _settingsService, _dialogs);
+        Scheduler = new SchedulerViewModel(this, services.Scheduler, _dialogs);
         Settings = new SettingsViewModel(this, _settingsService, services.PropertiesService, services.JavaLocator, services.CoreDownloadService, _dialogs, services.AutoStart, _appLog);
         Backups = new BackupsViewModel(this, _server, services.BackupService, _settingsService, _dialogs);
         Telegram = new TelegramViewModel(this, _settingsService, services.TelegramBot, _dialogs);
@@ -114,6 +116,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         NavigationItems.Add(new NavigationItem { Title = "Обзор", Glyph = "\uE80F", PageKey = "dashboard", IsSelected = true });
         NavigationItems.Add(new NavigationItem { Title = "Игроки", Glyph = "\uE716", PageKey = "players" });
         NavigationItems.Add(new NavigationItem { Title = "Карта", Glyph = "\uE81D", PageKey = "map" });
+        NavigationItems.Add(new NavigationItem { Title = "Планировщик", Glyph = "\uE823", PageKey = "scheduler" });
         NavigationItems.Add(new NavigationItem { Title = "Консоль", Glyph = "\uE756", PageKey = "console" });
         NavigationItems.Add(new NavigationItem { Title = "Резервные копии", Glyph = "\uE81C", PageKey = "backups" });
         NavigationItems.Add(new NavigationItem { Title = "Telegram-бот", Glyph = "\uE8BD", PageKey = "telegram" });
@@ -156,6 +159,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             "dashboard" => Dashboard,
             "players" => Players,
             "map" => Map,
+            "scheduler" => Scheduler,
             "console" => Console,
             "backups" => Backups,
             "telegram" => Telegram,
@@ -172,6 +176,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             case DashboardViewModel dashboard: dashboard.OnNavigatedTo(); break;
             case PlayersViewModel players: players.OnNavigatedTo(); break;
             case MapViewModel map: map.OnNavigatedTo(); break;
+            case SchedulerViewModel scheduler: scheduler.OnNavigatedTo(); break;
             case ConsoleViewModel console: console.OnNavigatedTo(); break;
             case BackupsViewModel backups: backups.OnNavigatedTo(); break;
         }
@@ -383,7 +388,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Map.Dispose();
         Console.Dispose();
         Backups.Dispose();
+        Map.Dispose();
+        Scheduler.Dispose();
         Telegram.Dispose();
+        _services.Bans.Dispose();
+        _services.Scheduler.Dispose();
         _snackbarCts?.Cancel();
         _snackbarCts?.Dispose();
         _lifetimeCts.Dispose();

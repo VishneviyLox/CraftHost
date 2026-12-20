@@ -29,8 +29,30 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     private bool _isSettingsOpen;
     private string _resumeUrl = "";
     private string _topStatusText = "";
+    private bool _viewerActive;
+    private bool _renderPaused;
 
     public string TopStatusText { get => _topStatusText; private set => SetProperty(ref _topStatusText, value); }
+
+    public bool PauseRenderWhenClosed
+    {
+        get => _settings.Settings.Preferences.PauseBlueMapWhenClosed;
+        set
+        {
+            if (_settings.Settings.Preferences.PauseBlueMapWhenClosed == value) return;
+            _settings.Settings.Preferences.PauseBlueMapWhenClosed = value;
+            _settings.Save(_settings.Settings);
+            OnPropertyChanged();
+            if (value)
+            {
+                if (!_viewerActive && IsInstalled && _server.Status == ServerStatus.Running) _ = PauseServerRenderAsync();
+            }
+            else if (_renderPaused)
+            {
+                _ = ResumeServerRenderAsync();
+            }
+        }
+    }
 
     /// <summary>Последний адрес карты вместе с позицией/зумом — чтобы восстановить вид после сворачивания окна.</summary>
     public string ResumeUrl { get => _resumeUrl; set => _resumeUrl = value ?? ""; }
@@ -110,7 +132,60 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         ToggleSettingsCommand = new RelayCommand(() => IsSettingsOpen = !IsSettingsOpen);
 
         _server.StatusChanged += OnServerStatusChanged;
+        _server.LogReceived += OnServerLogReceived;
         Refresh();
+    }
+
+    /// <summary>Вызывается из MapView: встроенная карта сейчас реально отображается (окно активно) или поставлена на паузу.</summary>
+    public void NotifyViewerState(bool active)
+    {
+        if (_viewerActive == active) return;
+        _viewerActive = active;
+        if (!PauseRenderWhenClosed || !IsInstalled) return;
+        if (_server.Status != ServerStatus.Running) return;
+        if (active) _ = ResumeServerRenderAsync();
+        else _ = PauseServerRenderAsync();
+    }
+
+    private async Task PauseServerRenderAsync()
+    {
+        if (_renderPaused || !PauseRenderWhenClosed || _viewerActive || !IsInstalled) return;
+        if (_server.Status != ServerStatus.Running) return;
+        try
+        {
+            _renderPaused = true;
+            await _server.SendCommandAsync("bluemap stop");
+        }
+        catch
+        {
+            _renderPaused = false;
+        }
+    }
+
+    private async Task ResumeServerRenderAsync()
+    {
+        if (!_renderPaused || !IsInstalled || _server.Status != ServerStatus.Running) return;
+        try
+        {
+            _renderPaused = false;
+            await _server.SendCommandAsync("bluemap start");
+        }
+        catch
+        {
+            // ignore
+        }
+    }
+
+    private void OnServerLogReceived(LogEntry entry)
+    {
+        string message = entry.Message ?? "";
+        if (!message.Contains("BlueMap", StringComparison.OrdinalIgnoreCase)) return;
+        // BlueMap загрузился уже после старта сервера — если карта не открыта, сразу ставим рендер на паузу.
+        if (message.Contains("Loaded!", StringComparison.OrdinalIgnoreCase) || message.Contains("WebServer started", StringComparison.OrdinalIgnoreCase))
+        {
+            _renderPaused = false;
+            if (PauseRenderWhenClosed && !_viewerActive) _ = PauseServerRenderAsync();
+        }
     }
 
     private void OnServerStatusChanged(ServerStatusChangedEventArgs args)
@@ -118,6 +193,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         Application.Current?.Dispatcher.BeginInvoke(() =>
         {
             Refresh();
+            if (args.NewStatus != ServerStatus.Running) _renderPaused = false;
             if (args.NewStatus is not (ServerStatus.Running or ServerStatus.Starting) && IsMapOpen)
             {
                 IsMapOpen = false;
@@ -169,6 +245,10 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         PresetSummary = status.ConfigExists
             ? "Профиль меняет config/bluemap/core.conf и maps/*.conf: число потоков рендера, края чанков и HD-слои. Изменения применяются после перезапуска сервера."
             : "Профили ресурсов станут доступны после первого запуска сервера с BlueMap.";
+
+        // Если приложение запущено при уже работающем сервере и карта не открыта — сразу освобождаем CPU от рендера.
+        if (PauseRenderWhenClosed && !_viewerActive && !_renderPaused && _server.Status == ServerStatus.Running)
+            _ = PauseServerRenderAsync();
     }
 
     private async Task InstallAsync()
@@ -299,5 +379,6 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         _server.StatusChanged -= OnServerStatusChanged;
+        _server.LogReceived -= OnServerLogReceived;
     }
 }

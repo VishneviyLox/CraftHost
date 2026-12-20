@@ -75,9 +75,23 @@ public sealed partial class PlayerService
             }
         }
 
-        HashSet<string> bannedUuids = new(StringComparer.OrdinalIgnoreCase);
-        HashSet<string> bannedNames = new(StringComparer.OrdinalIgnoreCase);
-        ReadNameUuidList(Path.Combine(serverDir, "banned-players.json"), bannedUuids, bannedNames);
+        IReadOnlyList<BanRecord> bans = BanService.ReadBans(serverDir);
+        var banByName = new Dictionary<string, BanRecord>(StringComparer.OrdinalIgnoreCase);
+        var banByUuid = new Dictionary<string, BanRecord>(StringComparer.OrdinalIgnoreCase);
+        foreach (BanRecord ban in bans)
+        {
+            if (!string.IsNullOrWhiteSpace(ban.Name)) banByName[ban.Name] = ban;
+            string uuid = Guid.TryParse(ban.Uuid, out Guid bg) ? bg.ToString("D") : BanService.OfflineUuid(ban.Name);
+            if (string.IsNullOrWhiteSpace(ban.Name)) continue;
+            banByUuid[uuid] = ban;
+            if (!entries.ContainsKey(uuid))
+            {
+                PlayerRecordBuilder bannedBuilder = GetOrAdd(entries, uuid, names);
+                bannedBuilder.Name = ban.Name;
+            }
+        }
+        HashSet<string> bannedUuids = new(banByUuid.Keys, StringComparer.OrdinalIgnoreCase);
+        HashSet<string> bannedNames = new(banByName.Keys, StringComparer.OrdinalIgnoreCase);
         HashSet<string> opUuids = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> opNames = new(StringComparer.OrdinalIgnoreCase);
         ReadNameUuidList(Path.Combine(serverDir, "ops.json"), opUuids, opNames);
@@ -89,6 +103,7 @@ public sealed partial class PlayerService
         foreach (PlayerRecordBuilder b in entries.Values)
         {
             bool isBanned = bannedUuids.Contains(b.Uuid) || bannedNames.Contains(b.Name);
+            BanRecord? ban = isBanned ? (banByUuid.GetValueOrDefault(b.Uuid) ?? banByName.GetValueOrDefault(b.Name)) : null;
             bool isOp = opUuids.Contains(b.Uuid) || opNames.Contains(b.Name);
             bool isWhitelisted = wlUuids.Contains(b.Uuid) || wlNames.Contains(b.Name);
             bool isOnline = onlineNames.Contains(b.Name) || (b.IsOnlineNameFromTeam && onlineNames.Count > 0 && onlineNames.Contains(b.Name));
@@ -99,6 +114,8 @@ public sealed partial class PlayerService
                 Name = b.Name,
                 IsOnline = isOnline,
                 IsBanned = isBanned,
+                BanReason = ban?.Reason ?? "",
+                BanExpiresText = ban?.ExpiresText ?? "",
                 IsOp = isOp,
                 IsWhitelisted = isWhitelisted,
                 HasData = b.HasData,

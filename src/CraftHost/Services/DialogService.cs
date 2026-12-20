@@ -6,9 +6,12 @@ using Microsoft.Win32;
 
 namespace CraftHost.Services;
 
+public sealed record BanDialogResult(TimeSpan? Duration, string Reason);
+
 public interface IDialogService
 {
     Task<bool> ConfirmAsync(string title, string message, string confirmText = "Подтвердить", string? cancelText = "Отмена", string? linkText = null, string? linkUrl = null);
+    BanDialogResult? ShowBanDialog(string playerName);
     Task AlertAsync(string title, string message);
     string? PickFolder(string title, string? initialDirectory = null);
     string? PickFile(string title, string filter, string? initialDirectory = null);
@@ -33,6 +36,22 @@ public sealed class DialogService : IDialogService
         }
         bool? result = dialog.ShowDialog();
         return Task.FromResult(result == true);
+    }
+
+    public BanDialogResult? ShowBanDialog(string playerName)
+    {
+        var dialog = new BanDialog(playerName);
+        Window? owner = Application.Current?.MainWindow;
+        if (owner is { IsVisible: true })
+        {
+            dialog.Owner = owner;
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        return dialog.ShowDialog() == true ? dialog.Result : null;
     }
 
     public Task AlertAsync(string title, string message) => ConfirmAsync(title, message, "Понятно", null);

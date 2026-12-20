@@ -127,6 +127,14 @@
                             </StackPanel>
                         </Border>
 
+                        <Border Style="{StaticResource InnerCard}" Padding="12,10" Margin="0,10,0,0">
+                            <StackPanel>
+                                <CheckBox Style="{StaticResource ModernCheckBox}" IsChecked="{Binding PauseRenderWhenClosed, Mode=TwoWay}" Content="Пауза рендера, когда карта не открыта" FontSize="12.5" FontWeight="SemiBold"/>
+                                <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                           Text="Когда карта закрыта, вкладка неактивна или окно CraftHost свёрнуто/не в фокусе, приложение отправляет серверу /bluemap stop — BlueMap перестаёт грузить CPU и рендерить. При открытии карты отправляется /bluemap start. Отключите, если друзья смотрят карту в браузере без CraftHost."/>
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Text="{Binding ConfigSummary}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,10,0,0"
                                    Visibility="{Binding ConfigSummary, Converter={StaticResource NullToVis}}"/>
                         <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"

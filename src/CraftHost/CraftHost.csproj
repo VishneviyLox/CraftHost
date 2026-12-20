@@ -10,7 +10,7 @@
     <AssemblyName>CraftHost</AssemblyName>
     <RootNamespace>CraftHost</RootNamespace>
     <ApplicationIcon>app.ico</ApplicationIcon>
-    <Version>1.4.0</Version>
+    <Version>1.5.0</Version>
     <Product>CraftHost</Product>
     <Company>CraftHost</Company>
     <Description>CraftHost — удобный хостинг Minecraft-сервера на вашем ПК</Description>

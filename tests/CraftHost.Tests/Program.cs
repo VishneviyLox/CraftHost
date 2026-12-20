@@ -29,6 +29,9 @@ internal static class Program
             ("ItemIconService: иконки из моделей, блоков и динамических предметов", TestItemIconService),
             ("ServerCommandHelper: /say → цветной tellraw, /admin send скрипт", TestServerCommandHelper),
             ("BlueMapService: определение мода, порт и профили экономии ресурсов", TestBlueMapService),
+            ("ItemCatalogService: поиск предметов с русскими названиями из lang", TestItemCatalogService),
+            ("BanService: бан на срок/навсегда, список и разбан", TestBanService),
+            ("SchedulerService: отложенная отправка в игру/Telegram и удаление", TestSchedulerService),
             ("ServerManager: запуск скрипта, консоль, остановка", TestServerManagerScript),
             ("ServerManager: аварийное завершение и автоперезапуск", TestServerManagerCrash),
             ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
@@ -591,6 +594,139 @@ internal static class Program
         return Task.CompletedTask;
     }
 
+    private static Task TestItemCatalogService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        string modsDir = Path.Combine(serverDir, "mods");
+        Directory.CreateDirectory(modsDir);
+        string jarPath = Path.Combine(modsDir, "catalogmod.jar");
+        using (ZipArchive zip = ZipFile.Open(jarPath, ZipArchiveMode.Create))
+        {
+            void AddText(string name, string text)
+            {
+                ZipArchiveEntry e = zip.CreateEntry(name);
+                using Stream s = e.Open();
+                byte[] b = Encoding.UTF8.GetBytes(text);
+                s.Write(b, 0, b.Length);
+            }
+            AddText("assets/testmod/models/item/ruby.json", "{}");
+            AddText("assets/testmod/models/item/metal/shield.json", "{}");
+            AddText("assets/testmod/models/item/unknown_thing.json", "{}");
+            AddText("assets/testmod/models/item/ore_block.json", "{}");
+            AddText("assets/testmod/models/item/electric_jetpack.json", "{}");
+            AddText("assets/testmod/models/item/electric_jetpack/0.json", "{}");
+            AddText("assets/testmod/lang/ru_ru.json", "{\"item.testmod.ruby\":\"Рубин\",\"item.testmod.metal.shield\":\"Щит\",\"item.testmod.coke_gem\":\"Кокс\",\"block.testmod.ore_block\":\"Рудный блок\",\"item.testmod.bucket\":\"Ведро (%s)\",\"item.testmod.en.description_0\":\"Ломает кости при ударе\"}");
+            AddText("assets/testmod/lang/en_us.json", "{\"item.testmod.only_en\":\"Only English\"}");
+            AddText("assets/gtceu/models/item/wrought_iron_wrench.json", "{}");
+            AddText("assets/gtceu/lang/ru_ru.json", "{\"material.gtceu.wrought_iron\":\"Кованое железо\",\"item.gtceu.tool.wrench\":\"Ключ (%s)\"}");
+        }
+        // KubeJS-переопределение перевода имеет приоритет над jar.
+        string kubeLang = Path.Combine(serverDir, "kubejs", "assets", "testmod", "lang");
+        Directory.CreateDirectory(kubeLang);
+        File.WriteAllText(Path.Combine(kubeLang, "ru_ru.json"), "{\"item.testmod.ruby\":\"Рубин пака\"}", new UTF8Encoding(false));
+
+        var catalog = new ItemCatalogService(env.Settings);
+        IReadOnlyList<ItemCatalogEntry> all = catalog.Search("", 200);
+        Assert(all.Count >= 6, "catalog count: " + all.Count);
+        ItemCatalogEntry ruby = catalog.Search("рубин").FirstOrDefault(e => e.Id == "testmod:ruby") ?? throw new Exception("testmod:ruby not found by russian name");
+        Assert(ruby.Name == "Рубин пака", "kubejs lang override priority: " + ruby.Name);
+        Assert(catalog.Search("testmod:ruby").Any(e => e.Id == "testmod:ruby"), "search by id");
+        Assert(catalog.Search("щит").Any(e => e.Id == "testmod:metal/shield" && e.Name == "Щит"), "slash item with dotted lang key");
+        Assert(catalog.Search("кокс").Any(e => e.Id == "testmod:coke_gem" && e.Name == "Кокс"), "dynamic item from lang key without model");
+        Assert(catalog.Search("рудный").Any(e => e.Id == "testmod:ore_block" && e.Name == "Рудный блок"), "block item name from block lang key");
+        Assert(!catalog.Search("ломает", 20).Any(), "description lang keys must not become items");
+        Assert(!catalog.Search("ведро", 20).Any(e => e.Id == "testmod:bucket"), "template lang values with %s must be skipped");
+        Assert(catalog.Search("electric_jetpack", 200).Any(e => e.Id == "testmod:electric_jetpack") && !catalog.Search("electric_jetpack", 200).Any(e => e.Id == "testmod:electric_jetpack/0"), "nested model states must not become items");
+        Assert(catalog.Search("only english").Any(e => e.Id == "testmod:only_en" && e.Name == "Only English"), "en_us fallback");
+        Assert(catalog.Search("unknown_thing").Any(e => e.Id == "testmod:unknown_thing" && e.Name == "Unknown thing"), "pretty fallback name");
+        Assert(catalog.Search("кованое").Any(e => e.Id == "gtceu:wrought_iron_wrench" && e.Name == "Ключ (Кованое железо)"), "GTCEu dynamic tool name synthesized from material + tool lang keys");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestBanService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder());
+        using var bans = new BanService(env.Settings, manager);
+
+        Assert(BanService.TryParseDuration("7d", out TimeSpan? d7) && d7 == TimeSpan.FromDays(7), "parse 7d");
+        Assert(BanService.TryParseDuration("2h", out TimeSpan? d2h) && d2h == TimeSpan.FromHours(2), "parse 2h");
+        Assert(BanService.TryParseDuration("30m", out TimeSpan? d30) && d30 == TimeSpan.FromMinutes(30), "parse 30m");
+        Assert(BanService.TryParseDuration("1w", out TimeSpan? d1w) && d1w == TimeSpan.FromDays(7), "parse 1w");
+        Assert(BanService.TryParseDuration("навсегда", out TimeSpan? forever) && forever == null, "parse forever");
+        Assert(!BanService.TryParseDuration("abc", out _), "invalid duration rejected");
+
+        BanResult timed = await bans.BanAsync("Steve", "гриферство", TimeSpan.FromDays(7));
+        Assert(timed.Success, "timed ban: " + timed.Message);
+        string bannedFile = Path.Combine(serverDir, "banned-players.json");
+        string json = File.ReadAllText(bannedFile);
+        Assert(json.Contains("Steve") && json.Contains("гриферство") && !json.Contains("\"forever\""), "banned-players.json timed entry: " + json);
+        Assert(File.Exists(Path.Combine(serverDir, "crafthost", "timed-bans.json")), "timed-bans.json created");
+
+        BanResult perm = await bans.BanAsync("Alex", "читы", null);
+        Assert(perm.Success, "permanent ban: " + perm.Message);
+        IReadOnlyList<BanRecord> list = bans.GetBans();
+        Assert(list.Count == 2, "bans count: " + list.Count);
+        BanRecord steve = list.First(b => b.Name == "Steve");
+        Assert(!steve.IsPermanent && steve.Reason == "гриферство" && steve.ExpiresAt > DateTimeOffset.Now.AddDays(6), "timed ban record: " + steve);
+        Assert(list.First(b => b.Name == "Alex").IsPermanent, "permanent ban record");
+
+        // PlayerService показывает забаненного игрока, даже если у него нет playerdata.
+        var playerService = new PlayerService(env.Settings, manager);
+        PlayerRecord? stevePlayer = playerService.GetPlayers().FirstOrDefault(p => p.Name == "Steve");
+        Assert(stevePlayer != null && stevePlayer.IsBanned && stevePlayer.BanReason == "гриферство" && stevePlayer.BanExpiresText.StartsWith("до "), "PlayerService banned record: " + stevePlayer?.BanInfoText);
+
+        BanResult pardon = await bans.PardonAsync("Steve");
+        Assert(pardon.Success && bans.GetBans().All(b => b.Name != "Steve"), "pardon removes Steve");
+        Assert(!File.ReadAllText(bannedFile).Contains("Steve"), "banned-players.json without Steve");
+
+        // Временный бан с крошечным сроком снимается автоматически.
+        Assert((await bans.BanAsync("Bob", "тест срока", TimeSpan.FromMilliseconds(80))).Success, "short ban");
+        await Task.Delay(150);
+        await bans.ProcessExpiredAsync();
+        Assert(bans.GetBans().All(b => b.Name != "Bob"), "expired ban auto-pardoned");
+        Assert(!File.ReadAllText(bannedFile).Contains("Bob"), "expired ban removed from file");
+    }
+
+    private static async Task TestSchedulerService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder());
+        var telegramSent = new List<string>();
+        using var scheduler = new SchedulerService(env.Settings, manager, env.Paths)
+        {
+            TelegramBroadcast = text => { telegramSent.Add(text); return Task.FromResult(2); }
+        };
+
+        ScheduledTask future = scheduler.Add("Будущее напоминание", DateTimeOffset.Now.AddHours(1), true, true);
+        ScheduledTask due = scheduler.Add("Наступившее напоминание", DateTimeOffset.Now.AddMinutes(-1), true, true);
+        Assert(scheduler.GetTasks().Count == 2, "two tasks stored");
+        Assert(File.Exists(scheduler.StoragePath), "scheduler storage file exists");
+
+        IReadOnlyList<ScheduledTaskResult> results = await scheduler.CheckNowAsync();
+        Assert(results.Count == 1 && results[0].Task.Id == due.Id, "only due task sent");
+        Assert(telegramSent.Count == 1 && telegramSent[0] == "Наступившее напоминание", "telegram broadcast called");
+        Assert(results[0].TelegramSent && results[0].TelegramDelivered == 2 && !results[0].MinecraftSent, "delivery flags: " + results[0]);
+        Assert(scheduler.GetTasks().Count == 1 && scheduler.GetTasks()[0].Id == future.Id, "sent task removed, future remains");
+
+        // Перезагрузка сервиса подхватывает сохранённые задачи.
+        using (var reloaded = new SchedulerService(env.Settings, manager, env.Paths))
+        {
+            Assert(reloaded.GetTasks().Count == 1 && reloaded.GetTasks()[0].Message == "Будущее напоминание", "tasks persisted to disk");
+            Assert(reloaded.Remove(future.Id) && reloaded.GetTasks().Count == 0, "remove task");
+        }
+        try { scheduler.Add("", DateTimeOffset.Now.AddMinutes(5), true, true); throw new Exception("empty message must fail"); }
+        catch (InvalidOperationException) { }
+        try { scheduler.Add("x", DateTimeOffset.Now.AddMinutes(5), false, false); throw new Exception("no targets must fail"); }
+        catch (InvalidOperationException) { }
+    }
+
     private static async Task TestServerManagerScript()
     {
         using var temp = new TempDir();
@@ -756,7 +892,11 @@ internal static class Program
         using var manager = new ServerManager(env.Settings, env.Paths, env.Log, backup, new LaunchPlanBuilder());
         manager.LogReceived += e => serverLogs.Enqueue(e);
         using var monitor = new SystemMonitorService(() => manager.ProcessId, () => serverDir);
-        var bot = new TelegramBotService(env.Settings, manager, monitor, backup, new NetworkAddressResolver(), env.Log, fake.ApiBase);
+        using var testBans = new BanService(env.Settings, manager);
+        using var testScheduler = new SchedulerService(env.Settings, manager, env.Paths);
+        var bot = new TelegramBotService(env.Settings, manager, monitor, backup, new NetworkAddressResolver(), env.Log, fake.ApiBase, testBans);
+        testScheduler.TelegramBroadcast = text => bot.BroadcastToAllAsync(text);
+        bot.AttachScheduler(testScheduler);
         bot.BotLog += m => { if (m.StartsWith("Ошибка", StringComparison.Ordinal)) Console.WriteLine("       [bot] " + m); };
         try
         {
@@ -931,6 +1071,37 @@ internal static class Program
             fake.EnqueueMessage(100, 100, "/pardon Steve");
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "pardon Steve"), TimeSpan.FromSeconds(8), "нет ответа на /pardon");
 
+            // Временный бан с причиной + список забаненных с кнопкой разбана.
+            fake.EnqueueMessage(100, 100, "/ban Alex 1d тест бана");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "забанен (1 д") && (c.Text ?? "").Contains("тест бана"), TimeSpan.FromSeconds(8), "нет ответа на временный /ban");
+            string bannedPath = Path.Combine(serverDir, "banned-players.json");
+            Assert(File.Exists(bannedPath) && File.ReadAllText(bannedPath).Contains("Alex") && !File.ReadAllText(bannedPath).Contains("\"forever\""), "временный бан не записан в banned-players.json");
+            fake.EnqueueMessage(100, 100, "/bans");
+            TelegramCall bansScreen = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Забаненные игроки") && (c.Text ?? "").Contains("Alex") && c.ReplyMarkupHasCallback("unban:Alex"), TimeSpan.FromSeconds(8), "нет списка забаненных с кнопкой разбана");
+            Assert(bansScreen.Text!.Contains("тест бана"), "причина бана в списке");
+            fake.EnqueueCallback(100, 100, "unban:Alex", 680);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Alex") && (c.Text ?? "").Contains("разбанен"), TimeSpan.FromSeconds(8), "кнопка разбана не сработала");
+            Assert(!File.ReadAllText(bannedPath).Contains("Alex"), "Alex не удалён из banned-players.json после разбана");
+
+            // Планировщик задач: создание через кнопки (текст → время → сохранить), список и удаление.
+            fake.EnqueueMessage(100, 100, "/schedule");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Планировщик задач") && c.ReplyMarkupHasCallback("sch:new"), TimeSpan.FromSeconds(8), "нет экрана планировщика");
+            fake.EnqueueCallback(100, 100, "sch:new", 681);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Новая задача") && (c.Text ?? "").Contains("Отправьте текст"), TimeSpan.FromSeconds(8), "планировщик не просит текст");
+            fake.EnqueueMessage(100, 100, "Тестовое напоминание");
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Тестовое напоминание") && c.ReplyMarkupHasCallback("sch:at:5m") && c.ReplyMarkupHasCallback("sch:tg:mc") && c.ReplyMarkupHasCallback("sch:tg:tg") && c.ReplyMarkupHasCallback("sch:save"), TimeSpan.FromSeconds(8), "планировщик не показал черновик с флажками");
+            fake.EnqueueCallback(100, 100, "sch:at:5m", 682);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Тестовое напоминание") && c.ReplyMarkupHasCallback("sch:save") && !(c.Text ?? "").Contains("не выбрано"), TimeSpan.FromSeconds(8), "планировщик не выбрал время");
+            fake.EnqueueCallback(100, 100, "sch:save", 683);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Задача создана") && (c.Text ?? "").Contains("Тестовое напоминание"), TimeSpan.FromSeconds(8), "планировщик не сохранил задачу");
+            Assert(testScheduler.GetTasks().Count == 1 && testScheduler.GetTasks()[0].SendToMinecraft && testScheduler.GetTasks()[0].SendToTelegram, "задача не сохранена в SchedulerService");
+            Guid scheduledId = testScheduler.GetTasks()[0].Id;
+            fake.EnqueueCallback(100, 100, "sch", 684);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Планировщик задач") && c.ReplyMarkupHasCallback($"sch:d:{scheduledId}"), TimeSpan.FromSeconds(8), "нет списка задач с кнопкой удаления");
+            fake.EnqueueCallback(100, 100, $"sch:d:{scheduledId}", 685);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Задача удалена"), TimeSpan.FromSeconds(8), "кнопка удаления задачи не сработала");
+            Assert(testScheduler.GetTasks().Count == 0, "задача не удалена из планировщика");
+
             // Личное сообщение игроку через цветной tellraw.
             fake.EnqueueMessage(100, 100, "/msg Steve Привет из Telegram");
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение отправлено игроку"), TimeSpan.FromSeconds(8), "нет ответа на /msg");
@@ -1029,7 +1200,7 @@ internal static class Program
             await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Удалить резервную копию?") && c.ReplyMarkupHasCallback("bk:dy:0"), TimeSpan.FromSeconds(8), "нет подтверждения удаления копии");
 
             fake.EnqueueCallback(100, 100, "bk:dy:0", 657);
-            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("удалена"), TimeSpan.FromSeconds(8), "копия не удалена через кнопку");
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Резервные копии") && (c.Text ?? "").Contains("удалена"), TimeSpan.FromSeconds(8), "копия не удалена через кнопку");
             Assert(Directory.GetFiles(BackupService.GetBackupDirectory(serverDir), "*.zip").Length == 0, "после удаления через кнопку архив остался");
 
             // Остановка через inline-кнопку с подтверждением.

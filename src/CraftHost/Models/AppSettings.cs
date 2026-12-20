@@ -84,4 +84,7 @@ public sealed class AppPreferences
 {
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool RunAtStartup { get; set; } = false;
+
+    /// <summary>Ставить рендер BlueMap на паузу (/bluemap stop), пока карта не открыта в CraftHost.</summary>
+    public bool PauseBlueMapWhenClosed { get; set; } = true;
 }

@@ -15,8 +15,11 @@ public sealed class AppServices
     public required LaunchPlanBuilder LaunchPlanBuilder { get; init; }
     public required ServerManager ServerManager { get; init; }
     public required PlayerService Players { get; init; }
+    public required BanService Bans { get; init; }
     public required ItemIconService ItemIcons { get; init; }
+    public required ItemCatalogService ItemCatalog { get; init; }
     public required BlueMapService BlueMap { get; init; }
+    public required SchedulerService Scheduler { get; init; }
     public required SystemMonitorService Monitor { get; init; }
     public required TelegramBotService TelegramBot { get; init; }
     public required AutoStartService AutoStart { get; init; }

@@ -47,6 +47,18 @@ public sealed partial class TelegramBotService
                 await HandleAdminReplyCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
                 break;
 
+            case "bans":
+                await ShowBansAsync(token, chatId, messageId, null, ct).ConfigureAwait(false);
+                break;
+
+            case "unban":
+                await UnbanFromUiAsync(token, chatId, messageId, parts.Length > 1 ? parts[1] : "", ct).ConfigureAwait(false);
+                break;
+
+            case "sch":
+                await HandleScheduleCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
+                break;
+
             case "menu":
             case "main":
             case "cancel":
@@ -420,7 +432,7 @@ public sealed partial class TelegramBotService
             $"👤 <b>{Html(name)}</b>\n\n" +
             "Выберите действие — команда уйдёт в консоль сервера:\n" +
             "• <b>Кикнуть</b> — отключить от сервера;\n" +
-            "• <b>Забанить</b> — запретить вход (снять: /pardon);\n" +
+            "• <b>Забанить</b> — навсегда или на срок (кнопки 1/7 дней, либо команда <code>/ban {Html(name)} 7d причина</code>);\n" +
             "• <b>OP / Deop</b> — выдать или снять права оператора;\n" +
             "• <b>Режим игры</b> — выживание, креатив, приключение, наблюдатель.";
         object[][] keyboard =
@@ -429,8 +441,9 @@ public sealed partial class TelegramBotService
             [Button("⭐ Выдать OP", $"pl:a:op:{name}"), Button("☆ Снять OP", $"pl:a:deop:{name}")],
             [Button("🌿 Выживание", $"pl:a:gm0:{name}"), Button("🎨 Креатив", $"pl:a:gm1:{name}")],
             [Button("🧭 Приключение", $"pl:a:gm2:{name}"), Button("👻 Наблюдатель", $"pl:a:gm3:{name}")],
+            [Button("⏱ Бан на 1 день", $"pl:a:ban1d:{name}"), Button("⏱ Бан на 7 дней", $"pl:a:ban7d:{name}")],
             [Button("✍️ Написать игроку", $"pl:m:{name}")],
-            [Button("👥 К игрокам", "pl"), Button("◀️ В меню", "menu")]
+            [Button("🚫 Забаненные", "bans"), Button("👥 К игрокам", "pl"), Button("◀️ В меню", "menu")]
         ];
         await EditOrSendAsync(token, chatId, messageId, text, keyboard, ct).ConfigureAwait(false);
     }
@@ -442,10 +455,32 @@ public sealed partial class TelegramBotService
             await EditOrSendAsync(token, chatId, messageId, "⚠️ Некорректное имя игрока.", BackKeyboard(), ct).ConfigureAwait(false);
             return;
         }
+        if (action is "ban" or "ban1d" or "ban7d")
+        {
+            TimeSpan? duration = action switch
+            {
+                "ban1d" => TimeSpan.FromDays(1),
+                "ban7d" => TimeSpan.FromDays(7),
+                _ => null
+            };
+            BanResult banResult = _bans != null
+                ? await _bans.BanAsync(name, "Заблокирован администратором", duration).ConfigureAwait(false)
+                : new BanResult(false, "Сервис банов недоступен.");
+            string banText = banResult.Success
+                ? $"✅ <b>Готово</b>\n\nИгрок: <b>{Html(name)}</b>\n{banResult.Message}"
+                : "❌ " + Html(banResult.Message);
+            object[][] banKeyboard =
+            [
+                [Button("🚫 Забаненные", "bans"), Button("◀️ К игроку", $"pl:v:{name}")],
+                [Button("◀️ В меню", "menu")]
+            ];
+            await EditOrSendAsync(token, chatId, messageId, banText, banKeyboard, ct).ConfigureAwait(false);
+            return;
+        }
+
         string? command = action switch
         {
             "kick" => $"kick {name} Кикнут администратором",
-            "ban" => $"ban {name} Заблокирован администратором",
             "pardon" => $"pardon {name}",
             "op" => $"op {name}",
             "deop" => $"deop {name}",
@@ -488,7 +523,7 @@ public sealed partial class TelegramBotService
         string usage = cmd switch
         {
             PlayerCommand.Kick => "Использование: <code>/kick &lt;ник&gt; [причина]</code>",
-            PlayerCommand.Ban => "Использование: <code>/ban &lt;ник&gt; [причина]</code>",
+            PlayerCommand.Ban => "Использование: <code>/ban &lt;ник&gt; [срок] [причина]</code>\nСрок: <code>навсегда</code> (или без срока), <code>30m</code>, <code>2h</code>, <code>7d</code>, <code>1w</code>.\nПримеры: <code>/ban Steve 7d гриферство</code>, <code>/ban Steve навсегда читы</code>",
             PlayerCommand.Pardon => "Использование: <code>/pardon &lt;ник&gt;</code>",
             PlayerCommand.Op => "Использование: <code>/op &lt;ник&gt;</code>",
             _ => "Использование: <code>/deop &lt;ник&gt;</code>"
@@ -500,16 +535,103 @@ public sealed partial class TelegramBotService
             return;
         }
         string name = tokens[0];
-        string reason = tokens.Length > 1 ? CleanUserText(tokens[1], 120) : "";
+
+        if (cmd == PlayerCommand.Pardon)
+        {
+            BanResult pardon = _bans != null ? await _bans.PardonAsync(name).ConfigureAwait(false) : new BanResult(false, "Сервис банов недоступен.");
+            string text = pardon.Success
+                ? $"✅ {Html(pardon.Message)}"
+                : "❌ " + Html(pardon.Message);
+            if (pardon.Success && _bans != null) text += $"\n\nКоманда: <code>pardon {Html(name)}</code> · список: /bans";
+            await SendMessageAsync(token, chatId, text, pardon.Success ? new object[][] { [Button("🚫 Забаненные", "bans"), Button("◀️ В меню", "menu")] } : null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (cmd == PlayerCommand.Ban)
+        {
+            TimeSpan? duration = null;
+            string reason = "";
+            string rest = tokens.Length > 1 ? tokens[1].Trim() : "";
+            if (rest.Length > 0)
+            {
+                string[] parts = rest.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                if (parts.Length > 0 && BanService.TryParseDuration(parts[0], out TimeSpan? parsed))
+                {
+                    duration = parsed;
+                    reason = parts.Length > 1 ? parts[1] : "";
+                }
+                else
+                {
+                    reason = rest;
+                }
+            }
+            reason = CleanUserText(reason, 120);
+            if (reason.Length == 0) reason = "Заблокирован администратором";
+            BanResult ban = _bans != null
+                ? await _bans.BanAsync(name, reason, duration).ConfigureAwait(false)
+                : new BanResult(false, "Сервис банов недоступен.");
+            string text = ban.Success
+                ? $"✅ Игрок <b>{Html(name)}</b> забанен ({BanService.FormatDuration(duration)}).\nПричина: {Html(reason)}\n\nКоманда: <code>ban {Html(name)} {Html(reason)}</code>"
+                : "❌ " + Html(ban.Message);
+            object[][] keyboard =
+            [
+                [Button("🚫 Забаненные", "bans"), Button("◀️ В меню", "menu")]
+            ];
+            await SendMessageAsync(token, chatId, text, ban.Success ? keyboard : null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        string kickReason = tokens.Length > 1 ? CleanUserText(tokens[1], 120) : "";
         string command = cmd switch
         {
-            PlayerCommand.Kick => reason.Length > 0 ? $"kick {name} {reason}" : $"kick {name}",
-            PlayerCommand.Ban => reason.Length > 0 ? $"ban {name} {reason}" : $"ban {name} Заблокирован администратором",
-            PlayerCommand.Pardon => $"pardon {name}",
+            PlayerCommand.Kick => kickReason.Length > 0 ? $"kick {name} {kickReason}" : $"kick {name}",
             PlayerCommand.Op => $"op {name}",
             _ => $"deop {name}"
         };
         await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task ShowBansAsync(string token, long chatId, int messageId, string? prefix, CancellationToken ct)
+    {
+        IReadOnlyList<BanRecord> bans = _bans?.GetBans() ?? Array.Empty<BanRecord>();
+        var sb = new StringBuilder();
+        sb.AppendLine("🚫 <b>Забаненные игроки</b>");
+        sb.AppendLine();
+        if (bans.Count == 0)
+        {
+            sb.AppendLine("Список пуст — никто не забанен.");
+        }
+        else
+        {
+            foreach (BanRecord ban in bans.Take(20))
+            {
+                string remaining = ban.IsPermanent ? "" : $" · {ban.RemainingText}";
+                sb.AppendLine($"• <b>{Html(ban.Name)}</b> — {Html(ban.Reason)}");
+                sb.AppendLine($"   ⏳ {Html(ban.ExpiresText)}{Html(remaining)}");
+            }
+            if (bans.Count > 20) sb.AppendLine($"…и ещё {bans.Count - 20}.");
+            sb.AppendLine();
+            sb.Append("Нажмите «Разбанить», чтобы снять блокировку. Временные баны снимаются автоматически по истечении срока.");
+        }
+        string text = string.IsNullOrWhiteSpace(prefix) ? sb.ToString().TrimEnd() : prefix + "\n\n" + sb.ToString().TrimEnd();
+
+        var rows = new List<object[]>();
+        foreach (BanRecord ban in bans.Take(20).Where(b => IsValidPlayerName(b.Name)))
+            rows.Add([Button($"✅ Разбанить {ban.Name}", $"unban:{ban.Name}")]);
+        rows.Add([Button("🔄 Обновить", "bans"), Button("◀️ В меню", "menu")]);
+        await EditOrSendAsync(token, chatId, messageId, text, rows.ToArray(), ct).ConfigureAwait(false);
+    }
+
+    private async Task UnbanFromUiAsync(string token, long chatId, int messageId, string name, CancellationToken ct)
+    {
+        if (!IsValidPlayerName(name))
+        {
+            await ShowBansAsync(token, chatId, messageId, "⚠️ Некорректное имя игрока.", ct).ConfigureAwait(false);
+            return;
+        }
+        BanResult result = _bans != null ? await _bans.PardonAsync(name).ConfigureAwait(false) : new BanResult(false, "Сервис банов недоступен.");
+        string prefix = result.Success ? $"✅ Игрок <b>{Html(name)}</b> разбанен." : "❌ " + Html(result.Message);
+        await ShowBansAsync(token, chatId, messageId, prefix, ct).ConfigureAwait(false);
     }
 
     private async Task HandleWhitelistAsync(string token, long chatId, string arguments, CancellationToken ct)
@@ -712,6 +834,241 @@ public sealed partial class TelegramBotService
         {
             await SendMessageAsync(token, chatId, "❌ Не удалось выполнить команду: " + Html(ex.Message), null, ct).ConfigureAwait(false);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Планировщик задач в Telegram
+    // ---------------------------------------------------------------------
+
+    private async Task ShowSchedulerAsync(string token, long chatId, int messageId, string? prefix, CancellationToken ct)
+    {
+        IReadOnlyList<ScheduledTask> tasks = _scheduler?.GetTasks() ?? Array.Empty<ScheduledTask>();
+        var sb = new StringBuilder();
+        sb.AppendLine("🗓 <b>Планировщик задач</b>");
+        sb.AppendLine();
+        if (tasks.Count == 0)
+        {
+            sb.AppendLine("Задач пока нет. Нажмите «➕ Создать задачу», чтобы запланировать напоминание в игру и/или в Telegram.");
+        }
+        else
+        {
+            int i = 1;
+            foreach (ScheduledTask task in tasks.Take(12))
+            {
+                string targets = (task.SendToMinecraft ? "🌍 игра" : "") + (task.SendToMinecraft && task.SendToTelegram ? " · " : "") + (task.SendToTelegram ? "✈️ Telegram" : "");
+                string preview = task.Message.Replace('\n', ' ');
+                if (preview.Length > 120) preview = preview[..120] + "…";
+                sb.AppendLine($"<b>#{i}</b> · 🕒 {task.SendAt.LocalDateTime:dd.MM.yyyy HH:mm} ({Html(FormatScheduleRemaining(task.SendAt))})");
+                sb.AppendLine($"   📍 {targets}");
+                sb.AppendLine($"   📝 {Html(preview)}");
+                i++;
+            }
+            if (tasks.Count > 12) sb.AppendLine($"…и ещё {tasks.Count - 12}.");
+            sb.AppendLine();
+            sb.Append("После отправки задача автоматически исчезает из списка.");
+        }
+        string text = string.IsNullOrWhiteSpace(prefix) ? sb.ToString().TrimEnd() : prefix + "\n\n" + sb.ToString().TrimEnd();
+
+        var rows = new List<object[]>();
+        int idx = 1;
+        foreach (ScheduledTask task in tasks.Take(10))
+        {
+            rows.Add([Button($"🗑 Удалить #{idx} ({task.SendAt.LocalDateTime:dd.MM HH:mm})", $"sch:d:{task.Id}")]);
+            idx++;
+        }
+        rows.Add([Button("➕ Создать задачу", "sch:new"), Button("🔄 Обновить", "sch")]);
+        rows.Add([Button("◀️ В меню", "menu")]);
+        await EditOrSendAsync(token, chatId, messageId, text, rows.ToArray(), ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleScheduleCallbackAsync(string token, long chatId, int messageId, string[] parts, CancellationToken ct)
+    {
+        if (_scheduler == null)
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Планировщик недоступен.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+        string action = parts.Length > 1 ? parts[1] : "";
+
+        if (action == "new")
+        {
+            _pendingReplies.TryRemove(chatId, out _);
+            _scheduleDrafts[chatId] = new ScheduleDraft { AwaitingText = true };
+            await SendMessageAsync(token, chatId,
+                "➕ <b>Новая задача</b>\n\nОтправьте текст напоминания следующим сообщением (например: «Через 10 минут начинаем ивент!»).",
+                new object[][] { [Button("❌ Отмена", "sch:cancel")] }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (action == "cancel")
+        {
+            _scheduleDrafts.TryRemove(chatId, out _);
+            await EditOrSendAsync(token, chatId, messageId, "❌ Создание задачи отменено.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (action == "d" && parts.Length > 2 && Guid.TryParse(parts[2], out Guid id))
+        {
+            bool removed = _scheduler.Remove(id);
+            await ShowSchedulerAsync(token, chatId, messageId, removed ? "✅ Задача удалена." : "⚠️ Задача уже была удалена.", ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!_scheduleDrafts.TryGetValue(chatId, out ScheduleDraft? draft))
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Черновик задачи не найден. Создайте задачу заново.",
+                new object[][] { [Button("➕ Создать задачу", "sch:new"), Button("◀️ К списку", "sch")] }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (action == "tg" && parts.Length > 2)
+        {
+            if (parts[2] == "mc") draft.ToMinecraft = !draft.ToMinecraft;
+            else if (parts[2] == "tg") draft.ToTelegram = !draft.ToTelegram;
+            draft.AwaitingTime = false;
+            await EditOrSendAsync(token, chatId, messageId, BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (action == "at" && parts.Length > 2)
+        {
+            TimeSpan? offset = parts[2] switch
+            {
+                "5m" => TimeSpan.FromMinutes(5),
+                "15m" => TimeSpan.FromMinutes(15),
+                "30m" => TimeSpan.FromMinutes(30),
+                "1h" => TimeSpan.FromHours(1),
+                "3h" => TimeSpan.FromHours(3),
+                "1d" => TimeSpan.FromDays(1),
+                _ => null
+            };
+            if (offset == null)
+            {
+                await EditOrSendAsync(token, chatId, messageId, BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+                return;
+            }
+            draft.SendAt = DateTimeOffset.Now + offset.Value;
+            draft.AwaitingTime = false;
+            await EditOrSendAsync(token, chatId, messageId, BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (action == "custom")
+        {
+            draft.AwaitingTime = true;
+            await EditOrSendAsync(token, chatId, messageId,
+                "🕒 <b>Своё время</b>\n\nОтправьте дату и время следующим сообщением.\nФорматы: <code>ДД.ММ.ГГГГ ЧЧ:ММ</code> (например, <code>25.12.2026 20:00</code>), <code>ДД.ММ ЧЧ:ММ</code> или <code>ЧЧ:ММ</code> (сегодня/завтра).",
+                new object[][] { [Button("❌ Отмена", "sch:cancel")] }, ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (action == "save")
+        {
+            string? error = null;
+            if (draft.SendAt == null) error = "Сначала выберите время отправки (кнопки «Через …», «1 час» и т.д. или «🕒 Своё время»).";
+            else if (draft.SendAt <= DateTimeOffset.Now) error = "Это время уже прошло — выберите время в будущем.";
+            else if (!draft.ToMinecraft && !draft.ToTelegram) error = "Выберите хотя бы один способ отправки: 🌍 в игру или ✈️ в Telegram.";
+            if (error != null)
+            {
+                await EditOrSendAsync(token, chatId, messageId, $"⚠️ {error}\n\n" + BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+                return;
+            }
+            ScheduledTask created = _scheduler.Add(draft.Text, draft.SendAt!.Value, draft.ToMinecraft, draft.ToTelegram);
+            _scheduleDrafts.TryRemove(chatId, out _);
+            await ShowSchedulerAsync(token, chatId, messageId, $"✅ Задача создана: 🕒 {created.SendAt.LocalDateTime:dd.MM.yyyy HH:mm}", ct).ConfigureAwait(false);
+            return;
+        }
+
+        await EditOrSendAsync(token, chatId, messageId, BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleScheduleDraftTextAsync(string token, long chatId, ScheduleDraft draft, string text, CancellationToken ct)
+    {
+        if (draft.AwaitingText)
+        {
+            string clean = text.Replace("\r\n", "\n").Trim();
+            if (clean.Length > 1000) clean = clean[..1000];
+            draft.Text = clean;
+            draft.AwaitingText = false;
+            await SendMessageAsync(token, chatId, BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+            return;
+        }
+        if (draft.AwaitingTime)
+        {
+            if (!TryParseScheduleTime(text, out DateTimeOffset when))
+            {
+                await SendMessageAsync(token, chatId,
+                    "⚠️ Не удалось распознать дату и время. Примеры: <code>25.12.2026 20:00</code>, <code>25.12 20:00</code>, <code>20:00</code>.",
+                    new object[][] { [Button("❌ Отмена", "sch:cancel")] }, ct).ConfigureAwait(false);
+                return;
+            }
+            if (when <= DateTimeOffset.Now)
+            {
+                await SendMessageAsync(token, chatId, "⚠️ Это время уже прошло. Укажите время в будущем.",
+                    new object[][] { [Button("❌ Отмена", "sch:cancel")] }, ct).ConfigureAwait(false);
+                return;
+            }
+            draft.SendAt = when;
+            draft.AwaitingTime = false;
+            await SendMessageAsync(token, chatId, BuildScheduleDraftText(draft), BuildScheduleDraftKeyboard(draft), ct).ConfigureAwait(false);
+        }
+    }
+
+    private static string BuildScheduleDraftText(ScheduleDraft draft)
+    {
+        string time = draft.SendAt is DateTimeOffset d ? d.LocalDateTime.ToString("dd.MM.yyyy HH:mm") : "не выбрано";
+        string targets = (draft.ToMinecraft ? "🌍 в игру" : "") + (draft.ToMinecraft && draft.ToTelegram ? " · " : "") + (draft.ToTelegram ? "✈️ в Telegram" : "");
+        if (targets.Length == 0) targets = "не выбрано";
+        return $"🗓 <b>Новая задача</b>\n\n📝 <b>Текст:</b> {Html(draft.Text)}\n🕒 <b>Время:</b> {time}\n📍 <b>Куда:</b> {targets}\n\nВыберите время и способ отправки, затем нажмите «✅ Сохранить».";
+    }
+
+    private static object[][] BuildScheduleDraftKeyboard(ScheduleDraft draft) =>
+    [
+        [Button($"🌍 В игру: {(draft.ToMinecraft ? "✅" : "❌")}", "sch:tg:mc"), Button($"✈️ В Telegram: {(draft.ToTelegram ? "✅" : "❌")}", "sch:tg:tg")],
+        [Button("Через 5 мин", "sch:at:5m"), Button("15 мин", "sch:at:15m"), Button("30 мин", "sch:at:30m")],
+        [Button("1 час", "sch:at:1h"), Button("3 часа", "sch:at:3h"), Button("1 день", "sch:at:1d")],
+        [Button("🕒 Своё время", "sch:custom")],
+        [Button("✅ Сохранить", "sch:save"), Button("❌ Отмена", "sch:cancel")]
+    ];
+
+    private static bool TryParseScheduleTime(string text, out DateTimeOffset when)
+    {
+        when = default;
+        string value = (text ?? "").Trim();
+        if (value.Length == 0) return false;
+        string[] formats = ["dd.MM.yyyy HH:mm", "d.M.yyyy H:mm", "dd.MM.yyyy H:mm", "d.M.yyyy HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm", "dd.MM HH:mm", "d.M H:mm", "HH:mm", "H:mm"];
+        string[] exact = ["dd.MM.yyyy HH:mm", "d.M.yyyy H:mm", "dd.MM.yyyy H:mm", "d.M.yyyy HH:mm", "yyyy-MM-dd HH:mm", "yyyy-MM-dd H:mm"];
+        if (DateTime.TryParseExact(value, exact, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime full))
+        {
+            when = new DateTimeOffset(full, TimeZoneInfo.Local.GetUtcOffset(full));
+            return true;
+        }
+        if (DateTime.TryParseExact(value, ["dd.MM HH:mm", "d.M H:mm"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime partial))
+        {
+            int year = DateTime.Now.Year;
+            var dt = new DateTime(year, partial.Month, partial.Day, partial.Hour, partial.Minute, 0);
+            if (dt < DateTime.Now.AddMinutes(-1)) dt = dt.AddYears(1);
+            when = new DateTimeOffset(dt, TimeZoneInfo.Local.GetUtcOffset(dt));
+            return true;
+        }
+        if (TimeSpan.TryParseExact(value, [@"hh\:mm", @"h\:mm"], System.Globalization.CultureInfo.InvariantCulture, out TimeSpan time))
+        {
+            DateTime dt = DateTime.Today + time;
+            if (dt <= DateTime.Now) dt = dt.AddDays(1);
+            when = new DateTimeOffset(dt, TimeZoneInfo.Local.GetUtcOffset(dt));
+            return true;
+        }
+        _ = formats;
+        return false;
+    }
+
+    private static string FormatScheduleRemaining(DateTimeOffset sendAt)
+    {
+        TimeSpan left = sendAt - DateTimeOffset.Now;
+        if (left <= TimeSpan.Zero) return "отправляется";
+        if (left.TotalDays >= 1) return $"через {(int)left.TotalDays} д {left.Hours} ч";
+        if (left.TotalHours >= 1) return $"через {(int)left.TotalHours} ч {left.Minutes} мин";
+        return $"через {Math.Max(1, (int)Math.Ceiling(left.TotalMinutes))} мин";
     }
 
     private static string BuildNotifyPromptText() =>
@@ -961,9 +1318,9 @@ public sealed partial class TelegramBotService
         [Button("📊 Статус", "status"), Button("🖥 Ресурсы", "resources"), Button("👥 Игроки", "players")],
         [Button("▶️ Запустить", "start"), Button("⏹ Остановить", "stop"), Button("🔄 Перезапустить", "restart")],
         [Button("💾 Бэкапы", "backups"), Button("📜 Логи", "logs"), Button("🎮 Консоль", "console")],
-        [Button("⚔️ Управление игроками", "pl"), Button("📢 Уведомление", "notify")],
-        [Button("🌐 Адреса", "addresses"), Button("⚙️ Настройки", "settings"), Button("ℹ️ О сервере", "info")],
-        [Button("❓ Помощь", "help")]
+        [Button("⚔️ Управление игроками", "pl"), Button("🚫 Забаненные", "bans"), Button("📢 Уведомление", "notify")],
+        [Button("🗓 Планировщик", "sch"), Button("🌐 Адреса", "addresses"), Button("⚙️ Настройки", "settings")],
+        [Button("ℹ️ О сервере", "info"), Button("❓ Помощь", "help")]
     ];
 
     private static object[][] UserMenuKeyboard() =>
@@ -1012,12 +1369,14 @@ public sealed partial class TelegramBotService
         [Button("🔄 Обновить", "resources"), Button("◀️ В меню", "menu")]
     ];
 
-    private static object[][] BuildPlayersAdminKeyboard(IReadOnlyList<string> names)
+    private object[][] BuildPlayersAdminKeyboard(IReadOnlyList<string> names)
     {
         var rows = new List<object[]>();
         foreach (string name in names.Where(IsValidPlayerName).Take(15))
             rows.Add([Button("⚔️ " + name, $"pl:v:{name}")]);
-        rows.Add([Button("🔄 Обновить", "pl"), Button("◀️ В меню", "menu")]);
+        int bannedCount = _bans?.GetBans().Count ?? 0;
+        rows.Add([Button($"🚫 Забаненные ({bannedCount})", "bans"), Button("🔄 Обновить", "pl")]);
+        rows.Add([Button("◀️ В меню", "menu")]);
         return rows.ToArray();
     }
 
@@ -1223,8 +1582,10 @@ public sealed partial class TelegramBotService
                "<b>Игроки:</b>\n" +
                "/players — игроки онлайн (с кнопками управления)\n" +
                "/kick &lt;ник&gt; [причина] — кикнуть\n" +
-               "/ban &lt;ник&gt; [причина] — забанить\n" +
+               "/ban &lt;ник&gt; [срок] [причина] — забанить: <code>навсегда</code> или <code>30m</code>, <code>2h</code>, <code>7d</code>, <code>1w</code>; например <code>/ban Steve 7d гриферство</code>\n" +
                "/pardon &lt;ник&gt; — разбанить\n" +
+               "/bans — список забаненных с кнопками «Разбанить»\n" +
+               "/schedule — планировщик напоминаний: сообщение, время и куда отправить (в игру и/или в Telegram)\n" +
                "/op &lt;ник&gt;, /deop &lt;ник&gt; — права оператора\n" +
                "/gamemode &lt;режим&gt; &lt;ник&gt; — режим игры\n" +
                "/give &lt;ник&gt; &lt;предмет&gt; [кол-во] — выдать предмет\n" +

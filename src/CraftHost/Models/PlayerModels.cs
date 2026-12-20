@@ -8,6 +8,8 @@ public sealed class PlayerRecord
     public string Name { get; init; } = "";
     public bool IsOnline { get; init; }
     public bool IsBanned { get; init; }
+    public string BanReason { get; init; } = "";
+    public string BanExpiresText { get; init; } = "";
     public bool IsOp { get; init; }
     public bool IsWhitelisted { get; init; }
     public bool HasData { get; init; }
@@ -29,6 +31,7 @@ public sealed class PlayerRecord
         _ => "Выживание"
     };
     public string LastSeenText => LastSeen is DateTime dt ? dt.ToString("dd.MM.yyyy HH:mm") : "нет данных";
+    public string BanInfoText => IsBanned ? $"Причина: {(string.IsNullOrWhiteSpace(BanReason) ? "не указана" : BanReason)} · {(string.IsNullOrWhiteSpace(BanExpiresText) ? "навсегда" : BanExpiresText)}" : "";
     public string StatusText => IsOnline ? "В сети" : IsBanned ? "Забанен" : "Не в сети";
     public string InventoryText => HasData ? $"{InventoryCount} предм." : "нет данных";
     public string FlagsText

@@ -32,7 +32,20 @@ public sealed partial class TelegramBotService : IDisposable
     private readonly BackupService _backupService;
     private readonly NetworkAddressResolver _addresses;
     private readonly AppLog _appLog;
+    private readonly BanService? _bans;
+    private SchedulerService? _scheduler;
     private readonly string _apiBase;
+    private readonly ConcurrentDictionary<long, ScheduleDraft> _scheduleDrafts = new();
+
+    private sealed class ScheduleDraft
+    {
+        public string Text { get; set; } = "";
+        public bool ToMinecraft { get; set; } = true;
+        public bool ToTelegram { get; set; } = true;
+        public DateTimeOffset? SendAt { get; set; }
+        public bool AwaitingText { get; set; }
+        public bool AwaitingTime { get; set; }
+    }
     private HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private readonly SemaphoreSlim _sendLock = new(1, 1);
 
@@ -71,7 +84,8 @@ public sealed partial class TelegramBotService : IDisposable
         BackupService backupService,
         NetworkAddressResolver addresses,
         AppLog appLog,
-        string apiBase = DefaultApiBase)
+        string apiBase = DefaultApiBase,
+        BanService? bans = null)
     {
         _settingsService = settingsService;
         _server = server;
@@ -79,6 +93,7 @@ public sealed partial class TelegramBotService : IDisposable
         _backupService = backupService;
         _addresses = addresses;
         _appLog = appLog;
+        _bans = bans;
         // Telegram ожидает путь /bot<token>/<method> без слэша между "bot" и токеном.
         _apiBase = apiBase.TrimEnd('/');
 
@@ -314,6 +329,13 @@ public sealed partial class TelegramBotService : IDisposable
         // Кнопки постоянной клавиатуры внизу экрана приходят как обычный текст.
         if (!text.StartsWith('/'))
         {
+            // Если администратор вводит текст напоминания или своё время для планировщика — обрабатываем его.
+            if (isAdmin && !IsReplyKeyboardButton(text) && _scheduleDrafts.TryGetValue(chatId, out ScheduleDraft? scheduleDraft) &&
+                (scheduleDraft.AwaitingText || scheduleDraft.AwaitingTime))
+            {
+                await HandleScheduleDraftTextAsync(token, chatId, scheduleDraft, text, ct).ConfigureAwait(false);
+                return;
+            }
             // Если администратор выбрал «Ответить игроку» под сообщением, следующий текст уходит этому игроку.
             // Нажатие кнопки меню отменяет ожидающий ответ, чтобы сообщение не улетело игроку по ошибке.
             if (isAdmin && _pendingReplies.TryRemove(chatId, out AdminPendingReply? pending) && !IsReplyKeyboardButton(text))
@@ -445,6 +467,15 @@ public sealed partial class TelegramBotService : IDisposable
             case "/pardon":
             case "/unban":
                 await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Pardon, ct).ConfigureAwait(false);
+                break;
+            case "/bans":
+            case "/banned":
+                await ShowBansAsync(token, chatId, 0, null, ct).ConfigureAwait(false);
+                break;
+            case "/schedule":
+            case "/tasks":
+            case "/reminders":
+                await ShowSchedulerAsync(token, chatId, 0, null, ct).ConfigureAwait(false);
                 break;
             case "/op":
                 await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Op, ct).ConfigureAwait(false);
@@ -716,6 +747,18 @@ public sealed partial class TelegramBotService : IDisposable
     {
         await SendMessageAsync(token, chatId, await BuildUserMenuTextAsync(ct).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
         await SendReplyKeyboardAsync(token, chatId, isAdmin: false, ct).ConfigureAwait(false);
+    }
+
+    public void AttachScheduler(SchedulerService scheduler) => _scheduler = scheduler;
+
+    /// <summary>Рассылает напоминание всем администраторам и получателям уведомлений. Возвращает число доставленных.</summary>
+    public async Task<int> BroadcastToAllAsync(string text)
+    {
+        if (string.IsNullOrWhiteSpace(_telegram.BotToken)) return 0;
+        List<long> recipients = _telegram.AdminIds.Concat(_telegram.NotificationChatIds).Distinct().ToList();
+        if (recipients.Count == 0) return 0;
+        string message = $"📢 <b>Напоминание</b>\n\n{Html(text)}";
+        return await SendToIdsAsync(_telegram.BotToken, recipients, message, null).ConfigureAwait(false);
     }
 
     private async Task SendAccessDeniedAsync(string token, long chatId, long fromId, CancellationToken ct)
@@ -1272,8 +1315,10 @@ public sealed partial class TelegramBotService : IDisposable
             Cmd("notify", "Уведомление всем в Telegram"),
             Cmd("cmd", "Команда в консоль сервера"),
             Cmd("kick", "Кикнуть игрока"),
-            Cmd("ban", "Забанить игрока"),
+            Cmd("ban", "Забанить игрока (срок и причина)"),
             Cmd("pardon", "Разбанить игрока"),
+            Cmd("bans", "Список забаненных игроков"),
+            Cmd("schedule", "Планировщик напоминаний"),
             Cmd("op", "Выдать OP"),
             Cmd("deop", "Снять OP"),
             Cmd("whitelist", "Управление whitelist"),

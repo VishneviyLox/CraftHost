@@ -189,6 +189,7 @@ public partial class MapView : UserControl
             };
             _navigationRetries = 0;
             webView.CoreWebView2.Navigate(url);
+            _viewModel?.NotifyViewerState(true);
         }
         catch (Exception ex)
         {
@@ -284,5 +285,6 @@ public partial class MapView : UserControl
         if (webView == null) return;
         try { MapHost.Children.Remove(webView); } catch { }
         try { webView.Dispose(); } catch { }
+        _viewModel?.NotifyViewerState(false);
     }
 }

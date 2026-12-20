@@ -1,0 +1,142 @@
+<UserControl x:Class="CraftHost.Views.SchedulerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="28,24,28,26">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <!-- Заголовок -->
+        <Grid Grid.Row="0" Margin="0,0,0,14">
+            <StackPanel>
+                <TextBlock Text="Планировщик задач" Style="{StaticResource PageTitle}"/>
+                <TextBlock Text="Напоминания в чат Minecraft и/или в Telegram. После отправки задача автоматически исчезает из списка." Style="{StaticResource PageSubtitle}"/>
+            </StackPanel>
+            <Border Style="{StaticResource InnerCard}" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="12,7">
+                <TextBlock Text="{Binding ClockText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+            </Border>
+        </Grid>
+
+        <!-- Новая задача -->
+        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="20,16" Margin="0,0,0,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition Width="330"/>
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0">
+                    <TextBlock Text="Сообщение" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,0,0,5"/>
+                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NewMessage, UpdateSourceTrigger=PropertyChanged}" AcceptsReturn="True" TextWrapping="Wrap"
+                             MinHeight="86" MaxHeight="120" Padding="10,8" VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top"
+                             ToolTip="Текст напоминания. В Minecraft он придёт цветным сообщением [Server]."/>
+                    <TextBlock Text="Куда отправить" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,12,0,6"/>
+                    <WrapPanel>
+                        <CheckBox Style="{StaticResource ModernCheckBox}" Content="🌍 В чат Minecraft (сервер)" IsChecked="{Binding SendToMinecraft, Mode=TwoWay}" FontSize="12.5" Margin="0,0,18,0"/>
+                        <CheckBox Style="{StaticResource ModernCheckBox}" Content="✈️ В Telegram (всем получателям)" IsChecked="{Binding SendToTelegram, Mode=TwoWay}" FontSize="12.5"/>
+                    </WrapPanel>
+                    <TextBlock Text="{Binding ValidationText}" Foreground="{StaticResource DangerBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
+                               Visibility="{Binding HasValidation, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                               Text="В Minecraft сообщение приходит как [Server] (золотой префикс, жёлтый текст). В Telegram — всем администраторам и получателям уведомлений. Если в момент отправки сервер остановлен, сообщение в игру будет пропущено."/>
+                </StackPanel>
+
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Когда отправить" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,0,0,5"/>
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="8"/>
+                            <ColumnDefinition Width="92"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="Дата (ДД.ММ.ГГГГ)" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NewDateText, UpdateSourceTrigger=PropertyChanged}" MinHeight="36" Padding="10,7" FontSize="12.5"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Время" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,0,0,3"/>
+                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NewTimeText, UpdateSourceTrigger=PropertyChanged}" MinHeight="36" Padding="10,7" FontSize="12.5"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <WrapPanel Margin="0,10,0,0">
+                        <Button Style="{StaticResource SecondaryButton}" Content="Через 5 мин" Command="{Binding PresetCommand}" CommandParameter="5m" Padding="9,5" FontSize="11.5" Margin="0,0,6,6"/>
+                        <Button Style="{StaticResource SecondaryButton}" Content="30 мин" Command="{Binding PresetCommand}" CommandParameter="30m" Padding="9,5" FontSize="11.5" Margin="0,0,6,6"/>
+                        <Button Style="{StaticResource SecondaryButton}" Content="1 час" Command="{Binding PresetCommand}" CommandParameter="1h" Padding="9,5" FontSize="11.5" Margin="0,0,6,6"/>
+                        <Button Style="{StaticResource SecondaryButton}" Content="3 часа" Command="{Binding PresetCommand}" CommandParameter="3h" Padding="9,5" FontSize="11.5" Margin="0,0,6,6"/>
+                        <Button Style="{StaticResource SecondaryButton}" Content="1 день" Command="{Binding PresetCommand}" CommandParameter="1d" Padding="9,5" FontSize="11.5" Margin="0,0,6,6"/>
+                    </WrapPanel>
+
+                    <Button Style="{StaticResource PrimaryButton}" Command="{Binding AddCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,6,0,0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE710;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <TextBlock Text="Добавить задачу"/>
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="{Binding LastResultText}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                               Visibility="{Binding HasLastResult, Converter={StaticResource BoolToVis}}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Список задач -->
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="18,14">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row="0" Margin="0,0,0,10">
+                    <TextBlock Text="{Binding TasksHeader}" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center"/>
+                    <Button Style="{StaticResource SecondaryButton}" Content="Обновить" Command="{Binding RefreshCommand}" HorizontalAlignment="Right" Padding="10,5" FontSize="12"/>
+                </Grid>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid>
+                        <ItemsControl ItemsSource="{Binding Tasks}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Style="{StaticResource InnerCard}" Padding="14,11" Margin="0,0,4,8">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0" Width="42" Height="42" CornerRadius="12" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top" Margin="0,0,12,0">
+                                                <TextBlock Text="&#xE823;" FontFamily="{StaticResource IconFont}" FontSize="17" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Message}" FontSize="13" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
+                                                <WrapPanel Margin="0,6,0,0">
+                                                    <TextBlock Text="{Binding SendAtText}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" Margin="0,0,10,0"/>
+                                                    <TextBlock Text="{Binding RemainingText}" FontSize="12" Foreground="{StaticResource AccentBrush}" Margin="0,0,10,0"/>
+                                                    <TextBlock Text="{Binding TargetsText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                                </WrapPanel>
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource IconButton}" VerticalAlignment="Center" Margin="10,0,0,0" ToolTip="Удалить задачу"
+                                                    Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}">
+                                                <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="12" Foreground="{StaticResource DangerBrush}"/>
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,40,0,40" Visibility="{Binding HasNoTasks, Converter={StaticResource BoolToVis}}">
+                            <Border Width="64" Height="64" CornerRadius="20" Background="#111E2A" HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE823;" FontFamily="{StaticResource IconFont}" FontSize="26" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock Text="Задач пока нет" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                            <TextBlock Text="Заполните сообщение и время выше и нажмите «Добавить задачу». Напоминание придёт в Minecraft и/или Telegram, после чего исчезнет из списка." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520" Margin="0,5,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

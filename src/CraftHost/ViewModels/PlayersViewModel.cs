@@ -9,6 +9,16 @@ using CraftHost.Services;
 
 namespace CraftHost.ViewModels;
 
+/// <summary>Строка списка поиска предметов в редакторе инвентаря.</summary>
+public sealed class ItemPickerEntry
+{
+    public string Id { get; init; } = "";
+    public string Name { get; init; } = "";
+    public ImageSource? Icon { get; init; }
+    public bool HasIcon => Icon != null;
+    public string IconLetter => string.IsNullOrEmpty(Name) ? "?" : char.ToUpperInvariant(Name[0]).ToString();
+}
+
 /// <summary>Слот инвентаря в сетке «как в игре»: иконка, количество, выделение.</summary>
 public sealed class InventorySlotViewModel : ObservableObject
 {
@@ -95,14 +105,19 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     private readonly MainViewModel _main;
     private readonly ServerManager _server;
     private readonly PlayerService _players;
+    private readonly BanService _bans;
     private readonly ItemIconService _itemIcons;
+    private readonly ItemCatalogService _catalog;
     private readonly IDialogService _dialogs;
 
     private PlayerRecord? _selectedPlayer;
     private string _searchText = "";
     private bool _onlineOnly;
+    private bool _onlyBanned;
     private int _onlineCount;
     private int _totalCount;
+    private int _bannedCount;
+    private string _selectedBanInfo = "";
 
     private bool _selectedIsOnline;
     private bool _selectedIsBanned;
@@ -129,6 +144,32 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     private InventorySlotViewModel? _selectedSlot;
     private string _editItemId = "";
     private string _editItemCount = "1";
+    private string _itemSearchText = "";
+    private ItemPickerEntry? _selectedPickerItem;
+    private string _itemPickerHint = "";
+    private bool _suppressPickerSelection;
+
+    public ObservableCollection<ItemPickerEntry> ItemPickerResults { get; } = new();
+    public string ItemSearchText
+    {
+        get => _itemSearchText;
+        set
+        {
+            if (SetProperty(ref _itemSearchText, value)) RefreshItemPicker();
+        }
+    }
+    public string ItemPickerHint { get => _itemPickerHint; private set => SetProperty(ref _itemPickerHint, value); }
+    public ItemPickerEntry? SelectedPickerItem
+    {
+        get => _selectedPickerItem;
+        set
+        {
+            if (!SetProperty(ref _selectedPickerItem, value)) return;
+            if (_suppressPickerSelection || value == null) return;
+            EditItemId = value.Id;
+            InventoryStatusText = $"Выбран предмет: {value.Name} ({value.Id}). Нажмите «Применить в слот» или «Добавить в свободный слот».";
+        }
+    }
 
     public ObservableCollection<PlayerRecord> Players { get; } = new();
     public ObservableCollection<InventorySlotViewModel> ArmorSlots { get; } = new();
@@ -153,14 +194,37 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         get => _onlineOnly;
         set
         {
-            if (SetProperty(ref _onlineOnly, value)) Refresh();
+            if (!SetProperty(ref _onlineOnly, value)) return;
+            if (value && _onlyBanned)
+            {
+                _onlyBanned = false;
+                OnPropertyChanged(nameof(OnlyBanned));
+            }
+            Refresh();
+        }
+    }
+
+    public bool OnlyBanned
+    {
+        get => _onlyBanned;
+        set
+        {
+            if (!SetProperty(ref _onlyBanned, value)) return;
+            if (value && _onlineOnly)
+            {
+                _onlineOnly = false;
+                OnPropertyChanged(nameof(OnlineOnly));
+            }
+            Refresh();
         }
     }
 
     public int OnlineCount { get => _onlineCount; private set { if (SetProperty(ref _onlineCount, value)) OnPropertyChanged(nameof(SummaryText)); } }
     public int TotalCount { get => _totalCount; private set { if (SetProperty(ref _totalCount, value)) OnPropertyChanged(nameof(SummaryText)); } }
-    public string SummaryText => $"Онлайн: {OnlineCount} · Всего в мире: {TotalCount}";
+    public int BannedCount { get => _bannedCount; private set { if (SetProperty(ref _bannedCount, value)) OnPropertyChanged(nameof(SummaryText)); } }
+    public string SummaryText => $"Онлайн: {OnlineCount} · Всего в мире: {TotalCount} · Забанено: {BannedCount}";
     public bool HasPlayers => Players.Count > 0;
+    public string BannedListHeader => OnlyBanned ? $"ЗАБАНЕННЫЕ ИГРОКИ ({Players.Count})" : "СПИСОК ИГРОКОВ";
 
     public PlayerRecord? SelectedPlayer
     {
@@ -174,6 +238,8 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
     public bool SelectedIsOnline { get => _selectedIsOnline; private set { if (SetProperty(ref _selectedIsOnline, value)) { OnPropertyChanged(nameof(SelectedStatusText)); RefreshCommands(); } } }
     public bool SelectedIsBanned { get => _selectedIsBanned; private set { if (SetProperty(ref _selectedIsBanned, value)) { OnPropertyChanged(nameof(BanButtonText)); OnPropertyChanged(nameof(SelectedStatusText)); } } }
+    public string SelectedBanInfo { get => _selectedBanInfo; private set { if (SetProperty(ref _selectedBanInfo, value)) OnPropertyChanged(nameof(HasSelectedBanInfo)); } }
+    public bool HasSelectedBanInfo => !string.IsNullOrWhiteSpace(SelectedBanInfo);
     public bool SelectedIsOp { get => _selectedIsOp; private set { if (SetProperty(ref _selectedIsOp, value)) OnPropertyChanged(nameof(OpButtonText)); } }
     public bool SelectedIsWhitelisted { get => _selectedIsWhitelisted; private set { if (SetProperty(ref _selectedIsWhitelisted, value)) OnPropertyChanged(nameof(WhitelistButtonText)); } }
     public bool SelectedHasData { get => _selectedHasData; private set { if (SetProperty(ref _selectedHasData, value)) RefreshCommands(); } }
@@ -232,20 +298,24 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     public RelayCommand ApplySlotCommand { get; }
     public RelayCommand ClearSlotCommand { get; }
     public RelayCommand AddToFreeSlotCommand { get; }
+    public RelayCommand<PlayerRecord> UnbanPlayerCommand { get; }
 
-    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, ItemIconService itemIcons, IDialogService dialogs)
+    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, BanService bans, ItemIconService itemIcons, ItemCatalogService catalog, IDialogService dialogs)
     {
         _main = main;
         _server = server;
         _players = players;
+        _bans = bans;
         _itemIcons = itemIcons;
+        _catalog = catalog;
         _dialogs = dialogs;
 
         BuildEmptyGrid();
 
         RefreshCommand = new RelayCommand(Refresh);
         KickCommand = new AsyncRelayCommand(KickAsync, () => SelectedIsOnline && CanRunCommands);
-        BanToggleCommand = new AsyncRelayCommand(BanToggleAsync, () => SelectedPlayer != null && CanRunCommands);
+        BanToggleCommand = new AsyncRelayCommand(BanToggleAsync, () => SelectedPlayer != null);
+        UnbanPlayerCommand = new RelayCommand<PlayerRecord>(p => { if (p != null) _ = UnbanAsync(p); });
         OpToggleCommand = new AsyncRelayCommand(OpToggleAsync, () => SelectedPlayer != null && CanRunCommands);
         WhitelistToggleCommand = new AsyncRelayCommand(WhitelistToggleAsync, () => SelectedPlayer != null && CanRunCommands);
         ApplyGameModeCommand = new AsyncRelayCommand(ApplyGameModeAsync, () => SelectedPlayer != null && CanRunCommands);
@@ -260,7 +330,13 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         _server.StatusChanged += OnServerChanged;
         _server.PlayerJoined += OnPlayerChanged;
         _server.PlayerLeft += OnPlayerChanged;
+        _bans.BansChanged += OnBansChanged;
         Refresh();
+    }
+
+    private void OnBansChanged()
+    {
+        Application.Current?.Dispatcher.BeginInvoke(Refresh);
     }
 
     private bool CanRunCommands => _server.Status is ServerStatus.Running or ServerStatus.Starting;
@@ -285,15 +361,18 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         IReadOnlyList<PlayerRecord> all = _players.GetPlayers();
         OnlineCount = all.Count(p => p.IsOnline);
         TotalCount = all.Count;
+        BannedCount = all.Count(p => p.IsBanned);
 
         IEnumerable<PlayerRecord> filtered = all;
-        if (OnlineOnly) filtered = filtered.Where(p => p.IsOnline);
+        if (OnlyBanned) filtered = filtered.Where(p => p.IsBanned);
+        else if (OnlineOnly) filtered = filtered.Where(p => p.IsOnline);
         if (!string.IsNullOrWhiteSpace(SearchText))
             filtered = filtered.Where(p => p.Name.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase) || p.Uuid.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase));
 
         Players.Clear();
         foreach (PlayerRecord p in filtered) Players.Add(p);
         OnPropertyChanged(nameof(HasPlayers));
+        OnPropertyChanged(nameof(BannedListHeader));
 
         PlayerRecord? match = selectedUuid == null ? null : Players.FirstOrDefault(p => string.Equals(p.Uuid, selectedUuid, StringComparison.OrdinalIgnoreCase));
         if (match == null && selectedUuid != null) SelectedPlayer = null;
@@ -312,6 +391,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         {
             SelectedIsOnline = false;
             SelectedIsBanned = false;
+            SelectedBanInfo = "";
             SelectedIsOp = false;
             SelectedIsWhitelisted = false;
             SelectedHasData = false;
@@ -329,6 +409,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
         SelectedIsOnline = p.IsOnline;
         SelectedIsBanned = p.IsBanned;
+        SelectedBanInfo = p.IsBanned ? p.BanInfoText : "";
         SelectedIsOp = p.IsOp;
         SelectedIsWhitelisted = p.IsWhitelisted;
         SelectedHasData = p.HasData;
@@ -393,20 +474,33 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
     private async Task BanToggleAsync()
     {
-        if (SelectedPlayer == null || !await EnsureServerRunningAsync()) return;
+        if (SelectedPlayer == null) return;
         string name = SelectedPlayer.Name;
         if (SelectedIsBanned)
         {
             bool ok = await _dialogs.ConfirmAsync("Разбанить игрока?", $"Снять блокировку с игрока {name}?", "Разбанить", "Отмена");
             if (!ok) return;
-            await RunCommandAsync($"pardon {name}", $"Игрок {name} разбанен.");
+            BanResult result = await _bans.PardonAsync(name);
+            _main.Notify(result.Message, result.Success ? SnackbarKind.Success : SnackbarKind.Error);
+            Refresh();
         }
         else
         {
-            bool ok = await _dialogs.ConfirmAsync("Забанить игрока?", $"Заблокировать игрока {name} на сервере?\nОн не сможет подключаться, пока вы не разбаните его.", "Забанить", "Отмена");
-            if (!ok) return;
-            await RunCommandAsync($"ban {name} Заблокирован администратором", $"Игрок {name} забанен.");
+            BanDialogResult? request = _dialogs.ShowBanDialog(name);
+            if (request == null) return;
+            BanResult result = await _bans.BanAsync(name, request.Reason, request.Duration);
+            _main.Notify(result.Message, result.Success ? SnackbarKind.Success : SnackbarKind.Error);
+            Refresh();
         }
+    }
+
+    private async Task UnbanAsync(PlayerRecord player)
+    {
+        bool ok = await _dialogs.ConfirmAsync("Разбанить игрока?", $"Снять блокировку с игрока {player.Name}?", "Разбанить", "Отмена");
+        if (!ok) return;
+        BanResult result = await _bans.PardonAsync(player.Name);
+        _main.Notify(result.Message, result.Success ? SnackbarKind.Success : SnackbarKind.Error);
+        Refresh();
     }
 
     private async Task OpToggleAsync()
@@ -547,8 +641,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
         try
         {
-            _main.Notify("Загружаю иконки предметов из ресурсов сборки…", SnackbarKind.Info);
+            _main.Notify("Загружаю иконки и каталог предметов из ресурсов сборки…", SnackbarKind.Info);
             await _itemIcons.EnsureIndexAsync(includeClientAssets: true);
+            await Task.Run(() => _catalog.EnsureBuilt());
             PlayerInventoryData data = _players.LoadInventory(SelectedPlayer.Uuid);
             // Заранее загружаем иконки в фоне (BitmapImage замораживается и безопасен для UI-потока).
             List<string> ids = data.Items.Select(i => i.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -574,13 +669,33 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             InventoryFoodText = data.FoodLevel.ToString();
             EditItemId = "";
             EditItemCount = "1";
-            InventoryStatusText = $"Предметов: {data.Items.Count}. Нажмите на слот, чтобы изменить или удалить предмет, либо выберите пустой слот и добавьте новый. Иконки берутся из ресурсов сборки.";
+            _suppressPickerSelection = true;
+            ItemSearchText = "";
+            RefreshItemPicker();
+            _suppressPickerSelection = false;
+            InventoryStatusText = $"Предметов: {data.Items.Count}. Нажмите на слот, чтобы изменить или удалить предмет, либо найдите предмет в поиске ниже и добавьте его в пустой слот. Иконки и названия берутся из ресурсов сборки.";
             IsInventoryOpen = true;
         }
         catch (Exception ex)
         {
             await _dialogs.AlertAsync("Не удалось открыть инвентарь", ex.Message);
         }
+    }
+
+    private void RefreshItemPicker()
+    {
+        IReadOnlyList<ItemCatalogEntry> found = _catalog.Search(ItemSearchText, 60);
+        _suppressPickerSelection = true;
+        ItemPickerResults.Clear();
+        foreach (ItemCatalogEntry entry in found)
+        {
+            ItemPickerResults.Add(new ItemPickerEntry { Id = entry.Id, Name = entry.Name, Icon = _itemIcons.GetIcon(entry.Id) });
+        }
+        SelectedPickerItem = null;
+        _suppressPickerSelection = false;
+        ItemPickerHint = string.IsNullOrWhiteSpace(ItemSearchText)
+            ? $"Показаны первые {found.Count} из {_catalog.TotalCount} предметов — введите название или ID для поиска"
+            : $"Найдено: {found.Count}{(found.Count >= 60 ? "+" : "")}. Нажмите на предмет, чтобы подставить его ID.";
     }
 
     private void CloseInventory()
@@ -663,5 +778,6 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         _server.StatusChanged -= OnServerChanged;
         _server.PlayerJoined -= OnPlayerChanged;
         _server.PlayerLeft -= OnPlayerChanged;
+        _bans.BansChanged -= OnBansChanged;
     }
 }
