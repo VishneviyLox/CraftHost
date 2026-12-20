@@ -55,7 +55,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
 
     public RelayCommand RefreshCommand { get; }
     public AsyncRelayCommand InstallCommand { get; }
-    public RelayCommand OpenEmbeddedCommand { get; }
+    public AsyncRelayCommand OpenEmbeddedCommand { get; }
     public RelayCommand OpenBrowserCommand { get; }
     public RelayCommand OpenRemoteBrowserCommand { get; }
     public RelayCommand CopyUrlCommand { get; }
@@ -75,7 +75,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
 
         RefreshCommand = new RelayCommand(Refresh);
         InstallCommand = new AsyncRelayCommand(InstallAsync, () => !IsBusy);
-        OpenEmbeddedCommand = new RelayCommand(OpenEmbedded, () => IsInstalled);
+        OpenEmbeddedCommand = new AsyncRelayCommand(OpenEmbeddedAsync, () => IsInstalled && !IsBusy);
         OpenBrowserCommand = new RelayCommand(OpenBrowser, () => IsInstalled);
         OpenRemoteBrowserCommand = new RelayCommand(OpenRemoteBrowser, () => IsInstalled && HasRemoteUrl);
         CopyUrlCommand = new RelayCommand(CopyUrl);
@@ -173,17 +173,33 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void OpenEmbedded()
+    private async Task OpenEmbeddedAsync()
     {
         if (!IsInstalled) return;
-        if (_server.Status != ServerStatus.Running)
+        MapMessage = "Проверяю доступность веб-карты BlueMap…";
+        bool reachable = await ProbeAsync(LocalUrl);
+        if (!reachable)
         {
-            MapMessage = "Сервер не запущен. BlueMap — это мод сервера: запустите сервер, и карта станет доступна по адресу " + LocalUrl;
+            MapMessage = "BlueMap не отвечает по адресу " + LocalUrl + ". Запустите сервер и дождитесь в логе строк «BlueMap: WebServer started» (первый запуск после accept-download может занять 1–3 минуты), затем нажмите «Открыть карту здесь» ещё раз.";
             return;
         }
         MapMessage = "";
         MapUrl = LocalUrl;
         IsMapOpen = true;
+    }
+
+    private static async Task<bool> ProbeAsync(string url)
+    {
+        try
+        {
+            using var client = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(4) };
+            using HttpResponseMessage response = await client.GetAsync(url);
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void OpenBrowser()

@@ -13,6 +13,7 @@ public partial class MapView : UserControl
     private MapViewModel? _viewModel;
     private WebView2? _webView;
     private bool _creating;
+    private int _navigationRetries;
 
     public MapView()
     {
@@ -81,14 +82,43 @@ public partial class MapView : UserControl
             settings.IsPasswordAutosaveEnabled = false;
             settings.IsGeneralAutofillEnabled = false;
             settings.IsZoomControlEnabled = true;
-            webView.CoreWebView2.NavigationCompleted += (_, args) =>
+            webView.CoreWebView2.NavigationCompleted += async (_, args) =>
             {
-                if (args.IsSuccess) return;
-                // Страница карты могла ещё не подняться (сервер запускается) — покажем подсказку с кнопкой браузера.
-                EmbedErrorText.Text = "BlueMap не ответил по адресу " + url + ". Убедитесь, что сервер запущен и мод BlueMap загрузился (первый запуск может занять несколько минут).";
+                if (args.IsSuccess)
+                {
+                    EmbedErrorPanel.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                if (!ReferenceEquals(_webView, webView)) return;
+                if (args.HttpStatusCode is >= 200 and < 400) return;
+
+                // Иногда WebView2 сообщает об ошибке при перенаправлении или обрыве фонового запроса,
+                // хотя страница BlueMap уже загрузилась. Даём странице мгновение и проверяем содержимое документа.
+                await Task.Delay(800);
+                if (!ReferenceEquals(_webView, webView)) return;
+                if (await HasDocumentContentAsync(webView))
+                {
+                    EmbedErrorPanel.Visibility = Visibility.Collapsed;
+                    return;
+                }
+
+                // Пробуем перезагрузить страницу пару раз (сервер мог ещё поднимать веб-сервер BlueMap).
+                if (_navigationRetries < 2 && _viewModel?.IsMapOpen == true && ReferenceEquals(_webView, webView))
+                {
+                    _navigationRetries++;
+                    await Task.Delay(1500);
+                    if (ReferenceEquals(_webView, webView) && _viewModel?.IsMapOpen == true)
+                    {
+                        try { webView.CoreWebView2.Navigate(url); return; } catch { }
+                    }
+                }
+
+                if (!ReferenceEquals(_webView, webView)) return;
+                EmbedErrorText.Text = "BlueMap не ответил по адресу " + url + " (" + args.WebErrorStatus + ", HTTP " + args.HttpStatusCode + "). Убедитесь, что сервер запущен и мод BlueMap загрузился (первый запуск может занять несколько минут).";
                 DisposeWebView();
                 EmbedErrorPanel.Visibility = Visibility.Visible;
             };
+            _navigationRetries = 0;
             webView.CoreWebView2.Navigate(url);
         }
         catch (Exception ex)
@@ -100,6 +130,20 @@ public partial class MapView : UserControl
         finally
         {
             _creating = false;
+        }
+    }
+
+    private static async Task<bool> HasDocumentContentAsync(WebView2 webView)
+    {
+        try
+        {
+            if (webView.CoreWebView2 == null) return false;
+            string result = await webView.CoreWebView2.ExecuteScriptAsync("document.body ? document.body.innerText.trim().length : 0");
+            return int.TryParse(result, out int length) && length > 0;
+        }
+        catch
+        {
+            return false;
         }
     }
 
