@@ -1,6 +1,6 @@
 ﻿# CraftHost
 
-[![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.3.1.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.3.1/CraftHost-Setup-1.3.1.exe)
+[![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.4.0.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.4.0/CraftHost-Setup-1.4.0.exe)
 
 **CraftHost** — приложение для Windows, которое превращает ваш ПК в удобный хостинг Minecraft-сервера: запуск и остановка сервера, мониторинг ресурсов, консоль, резервные копии, настройка `server.properties`, вкладка игроков с инвентарём «как в игре», карта мира BlueMap и Telegram-бот для удалённого управления.
 
@@ -32,7 +32,7 @@
 
 ## Установка
 
-1. Скачайте установщик: **[CraftHost-Setup-1.3.1.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.3.1/CraftHost-Setup-1.3.1.exe)** (около 50 МБ).
+1. Скачайте установщик: **[CraftHost-Setup-1.4.0.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.4.0/CraftHost-Setup-1.4.0.exe)** (около 50 МБ).
 2. Запустите файл. Права администратора не требуются: приложение ставится в `%LOCALAPPDATA%\Programs\CraftHost`.
 3. При предупреждении Windows SmartScreen («Неизвестный издатель») нажмите **«Подробнее» → «Выполнить в любом случае»** — установщик не подписан платным сертификатом.
 4. Выберите, создавать ли ярлык на рабочем столе (ярлык в меню «Пуск» создаётся всегда), и нажмите **«Установить»**.
@@ -298,6 +298,10 @@ powershell -ExecutionPolicy Bypass -File scripts\transfer-xaero-map.ps1 -Minecra
 
 ![Карта мира BlueMap](docs/screenshots/map.png)
 
+- **Карта занимает почти всю вкладку:** сверху компактная панель (статус, «Открыть/Закрыть карту», «Обновить», «Настройки»), а статус, адреса, профили ресурсов и папка конфига спрятаны в выезжающую панель «Настройки» справа.
+- **Управление картой:** над картой кнопки `−` / `+` / `⟲ Сброс` / `↻ Обновить`; колесо мыши — зум, перетаскивание — перемещение (штатные жесты BlueMap).
+- **Экономия ресурсов ПК:** пока окно CraftHost неактивно (свёрнуто или вы переключились в другое приложение), вкладка «Карта» не активна или карта закрыта — WebView2 **полностью останавливается и уничтожается**: ноль сетевых запросов, GPU и памяти. При возврате карта создаётся заново и восстанавливает позицию/зум. Сам серверный рендер BlueMap при этом идёт в процессе сервера — им управляют профили ресурсов ниже.
+
 ### Установка и открытие
 
 1. Откройте вкладку **«Карта»** и нажмите **«Установить BlueMap»** — CraftHost скачает с Modrinth версию мода, совместимую с вашим ядром (Forge, NeoForge, Fabric, Paper, Purpur), версией Minecraft и версией Java сервера (для Java 17 выбирается BlueMap 3.x, для Java 21 — актуальная 5.x).
@@ -363,7 +367,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\CraftHost.iss
 ```
 
-Готовый установщик появится в `dist\installer\CraftHost-Setup-1.3.1.exe`.
+Готовый установщик появится в `dist\installer\CraftHost-Setup-1.4.0.exe`.
 
 ---
 
@@ -399,4 +403,5 @@ CraftHost/
 ---
 
 Minecraft — торговая марка Mojang Synergies AB / Microsoft. CraftHost не связан с Mojang/Microsoft и не включает файлы Minecraft; ядра загружаются из официальных источников.
+
 

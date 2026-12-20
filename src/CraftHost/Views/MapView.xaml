@@ -1,112 +1,139 @@
 <UserControl x:Class="CraftHost.Views.MapView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf">
-    <Grid Margin="28,24,28,26">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="28,20,28,20">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto"/>
-            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Заголовок -->
-        <Grid Grid.Row="0" Margin="0,0,0,14">
-            <StackPanel>
-                <TextBlock Text="Карта мира" Style="{StaticResource PageTitle}"/>
-                <TextBlock Text="BlueMap — веб-карта вашего сервера. Игрокам ничего устанавливать не нужно: карта открывается здесь или в браузере." Style="{StaticResource PageSubtitle}"/>
-            </StackPanel>
-            <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding RefreshCommand}">
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBlock Text="Обновить"/>
-                </StackPanel>
-            </Button>
-        </Grid>
-
-        <!-- Статус BlueMap -->
-        <Border Grid.Row="1" Style="{StaticResource Card}" Padding="20,16" Margin="0,0,0,12">
+        <!-- Компактная верхняя панель -->
+        <Border Grid.Row="0" Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,12">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Width="52" Height="52" CornerRadius="16" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top" Margin="0,0,14,0">
-                    <TextBlock Text="&#xE81D;" FontFamily="{StaticResource IconFont}" FontSize="22" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Border Grid.Column="0" Width="40" Height="40" CornerRadius="12" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock Text="&#xE81D;" FontFamily="{StaticResource IconFont}" FontSize="18" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding StatusTitle}" FontFamily="{StaticResource DisplayFont}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
-                    <TextBlock Text="{Binding StatusDetails}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                    <TextBlock Text="{Binding ConfigSummary}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"
-                               Visibility="{Binding ConfigSummary, Converter={StaticResource NullToVis}}"/>
+                    <TextBlock Text="Карта мира" FontFamily="{StaticResource DisplayFont}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
+                    <TextBlock Text="{Binding TopStatusText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,12,0"/>
                 </StackPanel>
-                <StackPanel Grid.Column="2" Orientation="Vertical" VerticalAlignment="Center" Margin="14,0,0,0">
-                    <Button Style="{StaticResource PrimaryButton}" Command="{Binding InstallCommand}" Content="Установить BlueMap" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            Visibility="{Binding NotInstalled, Converter={StaticResource BoolToVis}}"/>
-                    <Button Style="{StaticResource PrimaryButton}" Command="{Binding OpenEmbeddedCommand}" Content="Открыть карту здесь" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}"/>
-                    <WrapPanel Margin="0,8,0,0" Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}">
-                        <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenBrowserCommand}" Content="В браузере" Margin="0,0,6,6"/>
-                        <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenRemoteBrowserCommand}" Content="Для друзей" Margin="0,0,6,6"
-                                Visibility="{Binding HasRemoteUrl, Converter={StaticResource BoolToVis}}"/>
-                        <Button Style="{StaticResource SecondaryButton}" Command="{Binding CopyUrlCommand}" Content="Копировать адрес" Margin="0,0,6,6"/>
-                        <Button Style="{StaticResource DangerButton}" Command="{Binding CloseMapCommand}" Content="Закрыть карту" Margin="0,0,6,6"
-                                Visibility="{Binding IsMapOpen, Converter={StaticResource BoolToVis}}"/>
-                    </WrapPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource PrimaryButton}" Command="{Binding OpenEmbeddedCommand}" Content="Открыть карту" Margin="0,0,8,0"
+                            Visibility="{Binding IsMapClosed, Converter={StaticResource BoolToVis}}"/>
+                    <Button Style="{StaticResource DangerButton}" Command="{Binding CloseMapCommand}" Content="Закрыть карту" Margin="0,0,8,0"
+                            Visibility="{Binding IsMapOpen, Converter={StaticResource BoolToVis}}"/>
+                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding RefreshCommand}" Content="Обновить" Margin="0,0,8,0"/>
+                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding ToggleSettingsCommand}" Content="{Binding SettingsButtonText}"/>
                 </StackPanel>
             </Grid>
         </Border>
 
-        <!-- Оптимизация ресурсов -->
-        <Border Grid.Row="2" Style="{StaticResource InnerCard}" Padding="18,14" Margin="0,0,0,12">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Margin="0,0,16,0">
-                    <TextBlock Text="Оптимизация ресурсов BlueMap" Style="{StaticResource CardTitle}"/>
-                    <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,4,0,0"
-                               Text="BlueMap рендерит карту внутри сервера и расходует CPU, RAM и диск. Выберите профиль: «Экономный» — 1 поток, без краёв чанков и HD-слоёв (минимум нагрузки); «Сбалансированный» — 2 потока; «Максимум» — половина ядер ПК и полное качество. Профиль также включает accept-download, без которого BlueMap не сможет скачать ресурсы Minecraft."/>
-                    <TextBlock Text="{Binding PresetSummary}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                    <Button Style="{StaticResource LinkButton}" Command="{Binding OpenConfigFolderCommand}" HorizontalAlignment="Left" Margin="0,6,0,0" Content="Открыть папку config/bluemap"/>
-                </StackPanel>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyEconomyCommand}" Content="Экономный" Margin="0,0,0,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip="1 поток рендера, без краёв чанков и HD-слоёв"/>
-                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyBalancedCommand}" Content="Сбалансированный" Margin="0,0,0,6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip="2 потока рендера, HD-слои включены"/>
-                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyMaxCommand}" Content="Максимум" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip="Половина ядер ПК, края чанков и HD-слои"/>
-                </StackPanel>
-            </Grid>
-        </Border>
+        <!-- Карта + выезжающая панель настроек -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-        <!-- Область карты -->
-        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
-            <Grid>
-                <Grid x:Name="MapHost" Visibility="{Binding IsMapOpen, Converter={StaticResource BoolToVis}}"/>
+            <!-- Область карты: занимает всю доступную высоту и ширину -->
+            <Border Grid.Column="0" Style="{StaticResource Card}" Padding="0" ClipToBounds="True">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                <!-- Заглушка, когда карта не открыта -->
-                <Grid x:Name="MapPlaceholder" Background="#0B131C" Visibility="{Binding IsMapClosed, Converter={StaticResource BoolToVis}}">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
-                        <Border Width="72" Height="72" CornerRadius="22" Background="#111E2A" HorizontalAlignment="Center">
-                            <TextBlock Text="&#xE81D;" FontFamily="{StaticResource IconFont}" FontSize="30" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <TextBlock x:Name="PlaceholderTitle" Text="Карта не открыта" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,14,0,0"/>
-                        <TextBlock x:Name="PlaceholderText" Text="Запустите сервер и нажмите «Открыть карту здесь» — веб-карта BlueMap появится в этой вкладке. Пока карта закрыта, WebView2 не запускается и не расходует память." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Margin="0,6,0,0"/>
-                        <TextBlock Text="{Binding MapMessage}" Foreground="{StaticResource WarningBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="560" Margin="0,10,0,0"
+                    <!-- Панель управления картой -->
+                    <Border Grid.Row="0" Background="#0E1822" Padding="10,7" BorderBrush="#1C2B3A" BorderThickness="0,0,0,1"
+                            Visibility="{Binding IsMapOpen, Converter={StaticResource BoolToVis}}">
+                        <Grid>
+                            <StackPanel Orientation="Horizontal">
+                                <Button Style="{StaticResource SecondaryButton}" Content="−" Width="34" Padding="0,4" FontSize="15" FontWeight="SemiBold" Click="ZoomOut_Click" ToolTip="Уменьшить масштаб"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="+" Width="34" Padding="0,4" FontSize="15" FontWeight="SemiBold" Margin="6,0,0,0" Click="ZoomIn_Click" ToolTip="Увеличить масштаб"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="⟲ Сброс" Margin="6,0,0,0" Padding="10,5" FontSize="12" Click="ResetView_Click" ToolTip="Вернуть исходный вид карты"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="↻ Обновить" Margin="6,0,0,0" Padding="10,5" FontSize="12" Click="ReloadView_Click" ToolTip="Перезагрузить карту"/>
+                            </StackPanel>
+                            <TextBlock Text="Колесо мыши — зум · перетаскивание — перемещение · карта на паузе, когда окно неактивно" Style="{StaticResource HintText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,4,0" TextTrimming="CharacterEllipsis"/>
+                        </Grid>
+                    </Border>
+
+                    <!-- WebView2 -->
+                    <Grid x:Name="MapHost" Grid.Row="1" Visibility="{Binding IsMapOpen, Converter={StaticResource BoolToVis}}"/>
+
+                    <!-- Заглушка, когда карта не открыта -->
+                    <Grid x:Name="MapPlaceholder" Grid.Row="1" Background="#0B131C" Visibility="{Binding IsMapClosed, Converter={StaticResource BoolToVis}}">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+                            <Border Width="72" Height="72" CornerRadius="22" Background="#111E2A" HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE81D;" FontFamily="{StaticResource IconFont}" FontSize="30" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="PlaceholderTitle" Text="Карта не открыта" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+                            <TextBlock x:Name="PlaceholderText" Text="Запустите сервер и нажмите «Открыть карту» — веб-карта BlueMap появится здесь и займёт всю вкладку. Пока карта закрыта или окно неактивно, WebView2 не запускается и не расходует память." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="580" Margin="0,6,0,0"/>
+                            <TextBlock Text="{Binding MapMessage}" Foreground="{StaticResource WarningBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="620" Margin="0,12,0,0"
+                                       Visibility="{Binding HasMapMessage, Converter={StaticResource BoolToVis}}"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
+                                <Button Style="{StaticResource PrimaryButton}" Command="{Binding InstallCommand}" Content="Установить BlueMap"
+                                        Visibility="{Binding NotInstalled, Converter={StaticResource BoolToVis}}"/>
+                                <Button Style="{StaticResource PrimaryButton}" Command="{Binding OpenEmbeddedCommand}" Content="Открыть карту здесь"
+                                        Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Ошибка встроенного браузера -->
+                    <Grid x:Name="EmbedErrorPanel" Grid.Row="1" Background="#0B131C" Visibility="Collapsed" Panel.ZIndex="5">
+                        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
+                            <TextBlock Text="Не удалось открыть встроенную карту" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
+                            <TextBlock x:Name="EmbedErrorText" Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Margin="0,8,0,0"/>
+                            <Button Style="{StaticResource SecondaryButton}" Content="Открыть карту в браузере" Command="{Binding OpenBrowserCommand}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- Панель настроек (открывается по кнопке «Настройки», не сжимает карту постоянно) -->
+            <Border Grid.Column="1" Style="{StaticResource Card}" Width="350" Margin="12,0,0,0" Padding="16,14" Visibility="{Binding SettingsPanelVisibility}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,6,0">
+                    <StackPanel>
+                        <TextBlock Text="{Binding StatusTitle}" Style="{StaticResource CardTitle}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding StatusDetails}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                        <TextBlock Text="{Binding MapMessage}" Foreground="{StaticResource WarningBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
                                    Visibility="{Binding HasMapMessage, Converter={StaticResource BoolToVis}}"/>
-                    </StackPanel>
-                </Grid>
 
-                <!-- Ошибка встроенного браузера -->
-                <Grid x:Name="EmbedErrorPanel" Background="#0B131C" Visibility="Collapsed" Panel.ZIndex="5">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24">
-                        <TextBlock Text="Не удалось открыть встроенную карту" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center"/>
-                        <TextBlock x:Name="EmbedErrorText" Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="560" Margin="0,8,0,0"/>
-                        <Button Style="{StaticResource SecondaryButton}" Content="Открыть карту в браузере" Command="{Binding OpenBrowserCommand}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
+                        <Button Style="{StaticResource PrimaryButton}" Command="{Binding InstallCommand}" Content="Установить BlueMap" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,12,0,0"
+                                Visibility="{Binding NotInstalled, Converter={StaticResource BoolToVis}}"/>
+
+                        <WrapPanel Margin="0,10,0,0" Visibility="{Binding IsInstalled, Converter={StaticResource BoolToVis}}">
+                            <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenBrowserCommand}" Content="В браузере" Margin="0,0,6,6" Padding="10,6" FontSize="12"/>
+                            <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenRemoteBrowserCommand}" Content="Для друзей" Margin="0,0,6,6" Padding="10,6" FontSize="12"
+                                    Visibility="{Binding HasRemoteUrl, Converter={StaticResource BoolToVis}}"/>
+                            <Button Style="{StaticResource SecondaryButton}" Command="{Binding CopyUrlCommand}" Content="Копировать адрес" Margin="0,0,6,6" Padding="10,6" FontSize="12"/>
+                            <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenConfigFolderCommand}" Content="Папка config/bluemap" Margin="0,0,6,6" Padding="10,6" FontSize="12"/>
+                        </WrapPanel>
+
+                        <Border Style="{StaticResource InnerCard}" Padding="12,10" Margin="0,10,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Оптимизация ресурсов" Style="{StaticResource CardTitle}" FontSize="13.5"/>
+                                <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,4,0,8"
+                                           Text="BlueMap рендерит карту внутри сервера и расходует CPU, RAM и диск. Профиль меняет число потоков рендера, края чанков и HD-слои, включает accept-download. Применяется после перезапуска сервера."/>
+                                <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyEconomyCommand}" Content="Экономный — 1 поток, минимум нагрузки" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,0,6" Padding="10,7" FontSize="12"/>
+                                <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyBalancedCommand}" Content="Сбалансированный — 2 потока, HD-слои" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,0,6" Padding="10,7" FontSize="12"/>
+                                <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyMaxCommand}" Content="Максимум — половина ядер, полное качество" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" FontSize="12"/>
+                                <TextBlock Text="{Binding PresetSummary}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="{Binding ConfigSummary}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,10,0,0"
+                                   Visibility="{Binding ConfigSummary, Converter={StaticResource NullToVis}}"/>
+                        <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                   Text="Игрокам ничего устанавливать не нужно: карта открывается в этой вкладке или в браузере. Для друзей откройте входящий TCP-порт карты (по умолчанию 8100) в брандмауэре."/>
                     </StackPanel>
-                </Grid>
-            </Grid>
-        </Border>
+                </ScrollViewer>
+            </Border>
+        </Grid>
     </Grid>
 </UserControl>

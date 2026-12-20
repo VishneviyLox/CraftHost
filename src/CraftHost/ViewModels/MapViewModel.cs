@@ -26,6 +26,28 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     private bool _isMapOpen;
     private string _mapUrl = "";
     private bool _isServerRunning;
+    private bool _isSettingsOpen;
+    private string _resumeUrl = "";
+    private string _topStatusText = "";
+
+    public string TopStatusText { get => _topStatusText; private set => SetProperty(ref _topStatusText, value); }
+
+    /// <summary>Последний адрес карты вместе с позицией/зумом — чтобы восстановить вид после сворачивания окна.</summary>
+    public string ResumeUrl { get => _resumeUrl; set => _resumeUrl = value ?? ""; }
+    public bool IsSettingsOpen
+    {
+        get => _isSettingsOpen;
+        private set
+        {
+            if (SetProperty(ref _isSettingsOpen, value))
+            {
+                OnPropertyChanged(nameof(SettingsButtonText));
+                OnPropertyChanged(nameof(SettingsPanelVisibility));
+            }
+        }
+    }
+    public string SettingsButtonText => IsSettingsOpen ? "Скрыть настройки" : "Настройки";
+    public Visibility SettingsPanelVisibility => IsSettingsOpen ? Visibility.Visible : Visibility.Collapsed;
 
     public bool IsInstalled { get => _isInstalled; private set { if (SetProperty(ref _isInstalled, value)) { OnPropertyChanged(nameof(NotInstalled)); RefreshCommands(); } } }
     public bool NotInstalled => !IsInstalled;
@@ -64,6 +86,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     public RelayCommand ApplyMaxCommand { get; }
     public RelayCommand OpenConfigFolderCommand { get; }
     public RelayCommand CloseMapCommand { get; }
+    public RelayCommand ToggleSettingsCommand { get; }
 
     public MapViewModel(MainViewModel main, ServerManager server, BlueMapService blueMap, SettingsService settings, IDialogService dialogs)
     {
@@ -84,6 +107,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         ApplyMaxCommand = new RelayCommand(() => ApplyPreset(BlueMapPreset.Maximum), () => IsInstalled && !IsBusy);
         OpenConfigFolderCommand = new RelayCommand(OpenConfigFolder);
         CloseMapCommand = new RelayCommand(CloseMap);
+        ToggleSettingsCommand = new RelayCommand(() => IsSettingsOpen = !IsSettingsOpen);
 
         _server.StatusChanged += OnServerStatusChanged;
         Refresh();
@@ -97,6 +121,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
             if (args.NewStatus is not (ServerStatus.Running or ServerStatus.Starting) && IsMapOpen)
             {
                 IsMapOpen = false;
+                ResumeUrl = "";
                 MapMessage = "Сервер остановлен — веб-карта BlueMap недоступна, пока сервер не запущен.";
             }
         });
@@ -108,12 +133,14 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         IsInstalled = status.Installed;
         IsServerRunning = _server.Status is ServerStatus.Running or ServerStatus.Starting;
         LocalUrl = status.LocalUrl;
+        if (!string.IsNullOrEmpty(ResumeUrl) && !ResumeUrl.StartsWith(LocalUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)) ResumeUrl = "";
         RemoteUrl = status.RemoteUrl ?? "";
         HasRemoteUrl = !string.IsNullOrWhiteSpace(status.RemoteUrl);
 
         if (!status.Installed)
         {
             StatusTitle = "BlueMap не установлен";
+            TopStatusText = "Мод не установлен — установите его одной кнопкой, игрокам ничего ставить не нужно";
             StatusDetails = "Нажмите «Установить BlueMap» — CraftHost скачает с Modrinth версию мода, совместимую с вашим ядром, версией Minecraft и Java. Игрокам ничего устанавливать не нужно: карта открывается в этой вкладке или в браузере.";
             ConfigSummary = "";
             PresetSummary = "";
@@ -121,6 +148,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         }
 
         StatusTitle = $"BlueMap {status.Version ?? ""} установлен".Trim();
+        TopStatusText = $"{StatusTitle} · {status.LocalUrl} · {(IsServerRunning ? "сервер работает" : "сервер остановлен")}";
         var details = new List<string>();
         details.Add($"Веб-карта: {status.LocalUrl} (порт {status.Port})");
         if (status.ConfigExists)
@@ -252,6 +280,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     private void CloseMap()
     {
         IsMapOpen = false;
+        ResumeUrl = "";
     }
 
     private void RefreshCommands()
