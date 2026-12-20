@@ -43,6 +43,10 @@ public sealed partial class TelegramBotService
                 await HandlePlayersCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
                 break;
 
+            case "ar":
+                await HandleAdminReplyCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
+                break;
+
             case "menu":
             case "main":
             case "cancel":
@@ -285,8 +289,104 @@ public sealed partial class TelegramBotService
         return clean.Length > max ? clean[..max] : clean;
     }
 
+    // ---------------------------------------------------------------------
+    // Ответ игроку из Telegram (кнопка под сообщением /admin send и карточка игрока)
+    // ---------------------------------------------------------------------
+
+    private static readonly HashSet<string> ReplyKeyboardButtons = new(StringComparer.Ordinal)
+    {
+        "📊 Статус", "👥 Игроки", "🖥 Ресурсы", "▶️ Запустить", "⏹ Остановить", "🔄 Перезапустить",
+        "💾 Бэкапы", "📜 Логи", "🎮 Консоль", "⚔️ Управление игроками", "📢 Уведомление",
+        "🌐 Адреса", "⚙️ Настройки", "ℹ️ О сервере", "❓ Помощь"
+    };
+
+    private static bool IsReplyKeyboardButton(string text) => ReplyKeyboardButtons.Contains(text.Trim());
+
+    private async Task HandleAdminReplyCallbackAsync(string token, long chatId, int messageId, string[] parts, CancellationToken ct)
+    {
+        string arg = parts.Length > 1 ? parts[1] : "";
+        if (arg == "cancel")
+        {
+            _pendingReplies.TryRemove(chatId, out _);
+            await EditOrSendAsync(token, chatId, messageId, "❌ Ответ игроку отменён.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        if (!long.TryParse(arg, out long id) || !_incomingAdminMessages.TryGetValue(id, out AdminIncomingMessage? incoming))
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Это сообщение уже устарело. Попросите игрока написать ещё раз.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        await StartReplyToPlayerAsync(token, chatId, incoming.Player, incoming.Text, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Запоминает, какому игроку администратор сейчас отвечает, и присылает подсказку с кнопкой отмены.</summary>
+    private async Task StartReplyToPlayerAsync(string token, long chatId, string player, string? originalText, CancellationToken ct)
+    {
+        if (!IsValidPlayerName(player))
+        {
+            await SendMessageAsync(token, chatId, "⚠️ Некорректное имя игрока.", null, ct).ConfigureAwait(false);
+            return;
+        }
+
+        _pendingReplies[chatId] = new AdminPendingReply(player, Interlocked.Increment(ref _incomingMessageSeq));
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"✍️ <b>Ответ игроку {Html(player)}</b>");
+        sb.AppendLine();
+        if (!string.IsNullOrWhiteSpace(originalText))
+        {
+            sb.AppendLine("Сообщение игрока:");
+            sb.AppendLine($"<blockquote>{Html(originalText)}</blockquote>");
+            sb.AppendLine();
+        }
+        sb.AppendLine("Напишите текст ответа следующим сообщением — он уйдёт этому игроку в игру от имени <b>[CraftHost]</b>.");
+        sb.Append("Отменить ответ можно кнопкой ниже или командой /cancel.");
+
+        object[][] keyboard =
+        [
+            [Button("❌ Отменить ответ", "ar:cancel")]
+        ];
+        await SendMessageAsync(token, chatId, sb.ToString(), keyboard, ct).ConfigureAwait(false);
+    }
+
+    private async Task SendReplyToPlayerAsync(string token, long chatId, AdminPendingReply pending, string text, CancellationToken ct)
+    {
+        string clean = CleanUserText(text, 250);
+        if (clean.Length == 0)
+        {
+            await SendMessageAsync(token, chatId, "⚠️ Пустое сообщение не отправлено. Напишите текст ответа или /cancel.", null, ct).ConfigureAwait(false);
+            return;
+        }
+        if (_server.Status is not (ServerStatus.Running or ServerStatus.Starting))
+        {
+            await SendMessageAsync(token, chatId,
+                $"⚠️ Сервер не запущен — ответ игроку <b>{Html(pending.Player)}</b> не отправлен.",
+                BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            await _server.SendCommandAsync(ServerCommandHelper.BuildPrivateTellraw(pending.Player, clean)).ConfigureAwait(false);
+            await SendMessageAsync(token, chatId,
+                $"✅ Ответ отправлен игроку <b>{Html(pending.Player)}</b>:\n<blockquote>{Html(clean)}</blockquote>",
+                null, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            await SendMessageAsync(token, chatId, "❌ Не удалось отправить ответ: " + Html(ex.Message), BackKeyboard(), ct).ConfigureAwait(false);
+        }
+    }
+
     private async Task HandlePlayersCallbackAsync(string token, long chatId, int messageId, string[] parts, CancellationToken ct)
     {
+        if (parts.Length >= 3 && parts[1] == "m")
+        {
+            await StartReplyToPlayerAsync(token, chatId, parts[2], null, ct).ConfigureAwait(false);
+            return;
+        }
         if (parts.Length >= 4 && parts[1] == "a")
         {
             await ExecutePlayerActionAsync(token, chatId, messageId, parts[2], parts[3], ct).ConfigureAwait(false);
@@ -329,6 +429,7 @@ public sealed partial class TelegramBotService
             [Button("⭐ Выдать OP", $"pl:a:op:{name}"), Button("☆ Снять OP", $"pl:a:deop:{name}")],
             [Button("🌿 Выживание", $"pl:a:gm0:{name}"), Button("🎨 Креатив", $"pl:a:gm1:{name}")],
             [Button("🧭 Приключение", $"pl:a:gm2:{name}"), Button("👻 Наблюдатель", $"pl:a:gm3:{name}")],
+            [Button("✍️ Написать игроку", $"pl:m:{name}")],
             [Button("👥 К игрокам", "pl"), Button("◀️ В меню", "menu")]
         ];
         await EditOrSendAsync(token, chatId, messageId, text, keyboard, ct).ConfigureAwait(false);
@@ -1138,9 +1239,10 @@ public sealed partial class TelegramBotService
                "/addresses — адреса для подключения\n" +
                "/world — активный мир\n" +
                "/info — параметры сервера\n" +
+               "/cancel — отменить ответ игроку, если вы уже нажали «Ответить»\n" +
                "/id — узнать свой Telegram ID\n" +
                "/help — эта справка\n\n" +
-               "Игроки могут писать администраторам командой в Minecraft: <code>/admin send &lt;сообщение&gt;</code>.";
+               "Под каждым сообщением игрока из <code>/admin send</code> есть кнопка «✍️ Ответить игроку»: нажмите её и просто напишите текст ответа следующим сообщением — команды вводить не нужно.";
     }
 
     private string BuildWorldText(bool forAdmin = true)

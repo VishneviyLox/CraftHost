@@ -34,6 +34,25 @@ internal sealed record TelegramCall(string Method, string Token, string RawBody,
         return false;
     }
 
+    public bool ReplyMarkupHasCallbackPrefix(string prefix)
+    {
+        foreach (JsonElement button in InlineButtons())
+        {
+            if (button.TryGetProperty("callback_data", out JsonElement data) && (data.GetString() ?? "").StartsWith(prefix, StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
+
+    public IReadOnlyList<string> CallbackData()
+    {
+        var list = new List<string>();
+        foreach (JsonElement button in InlineButtons())
+        {
+            if (button.TryGetProperty("callback_data", out JsonElement data) && data.GetString() is { Length: > 0 } value) list.Add(value);
+        }
+        return list;
+    }
+
     public bool ReplyMarkupHasButtonText(string textPart)
     {
         foreach (JsonElement button in InlineButtons())

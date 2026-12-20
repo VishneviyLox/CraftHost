@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -46,6 +47,15 @@ public sealed partial class TelegramBotService : IDisposable
     private int _resourceAlertInProgress;
     private volatile bool _acceptNotifications;
     private bool _disposed;
+
+    // Сообщения игроков из /admin send: id сообщения → игрок (для кнопки «Ответить»).
+    private readonly ConcurrentDictionary<long, AdminIncomingMessage> _incomingAdminMessages = new();
+    private long _incomingMessageSeq;
+    // Ожидающий ответ администратора: чат → игрок. Ключ — чат, поэтому у каждого администратора свой независимый ответ.
+    private readonly ConcurrentDictionary<long, AdminPendingReply> _pendingReplies = new();
+
+    private sealed record AdminIncomingMessage(long Id, string Player, string Text);
+    private sealed record AdminPendingReply(string Player, long Token);
 
     public BotStatus Status => _status;
     public string StatusDetail => _statusDetail;
@@ -304,6 +314,13 @@ public sealed partial class TelegramBotService : IDisposable
         // Кнопки постоянной клавиатуры внизу экрана приходят как обычный текст.
         if (!text.StartsWith('/'))
         {
+            // Если администратор выбрал «Ответить игроку» под сообщением, следующий текст уходит этому игроку.
+            // Нажатие кнопки меню отменяет ожидающий ответ, чтобы сообщение не улетело игроку по ошибке.
+            if (isAdmin && _pendingReplies.TryRemove(chatId, out AdminPendingReply? pending) && !IsReplyKeyboardButton(text))
+            {
+                await SendReplyToPlayerAsync(token, chatId, pending, text, ct).ConfigureAwait(false);
+                return;
+            }
             await HandleTextButtonAsync(token, chatId, fromId, text, ct).ConfigureAwait(false);
             return;
         }
@@ -414,6 +431,10 @@ public sealed partial class TelegramBotService : IDisposable
                 break;
             case "/save":
                 await HandleConsoleCommandAsync(token, chatId, "save-all", ct).ConfigureAwait(false);
+                break;
+            case "/cancel":
+                _pendingReplies.TryRemove(chatId, out _);
+                await SendMessageAsync(token, chatId, "❌ Ответ игроку отменён.", null, ct).ConfigureAwait(false);
                 break;
             case "/kick":
                 await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Kick, ct).ConfigureAwait(false);
@@ -1199,10 +1220,23 @@ public sealed partial class TelegramBotService : IDisposable
     {
         if (!_acceptNotifications || !_telegram.Enabled) return;
         if (text.Length > 1500) text = text[..1500] + "…";
+
+        // Каждое входящее сообщение получает свой id; кнопка «Ответить» привязана именно к нему и к его отправителю.
+        long id = Interlocked.Increment(ref _incomingMessageSeq);
+        _incomingAdminMessages[id] = new AdminIncomingMessage(id, player, text);
+        if (_incomingAdminMessages.Count > 200)
+        {
+            foreach (long old in _incomingAdminMessages.Keys.OrderBy(k => k).Take(_incomingAdminMessages.Count - 200).ToList())
+                _incomingAdminMessages.TryRemove(old, out _);
+        }
+
         string message =
-            $"📨 <b>Сообщение от игрока</b> <b>{Html(player)}</b>\n\n{Html(text)}\n\n" +
-            $"<i>Ответить в игру: /msg {Html(player)} текст</i>";
-        await SendToAdminsOnlyAsync(_telegram.BotToken, message).ConfigureAwait(false);
+            $"📨 <b>Сообщение от игрока</b> <b>{Html(player)}</b>\n\n{Html(text)}";
+        object[][] keyboard =
+        [
+            [Button($"✍️ Ответить игроку {player}", $"ar:{id}")]
+        ];
+        await SendToAdminsOnlyAsync(_telegram.BotToken, message, keyboard).ConfigureAwait(false);
     }
 
     private async Task SetCommandsAsync(string token, CancellationToken ct)

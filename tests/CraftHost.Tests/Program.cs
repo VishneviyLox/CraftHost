@@ -898,8 +898,59 @@ internal static class Program
 
             // Команда /admin send из Minecraft (маркер от KubeJS) приходит только администраторам.
             fake.EnqueueMessage(100, 100, "/cmd fakeadmin");
-            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение от игрока") && (c.Text ?? "").Contains("Steve") && (c.Text ?? "").Contains("Привет админам"), TimeSpan.FromSeconds(10), "сообщение /admin send не дошло до администраторов");
+            TelegramCall steveAdminMsg = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение от игрока") && (c.Text ?? "").Contains("Steve") && (c.Text ?? "").Contains("Привет админам"), TimeSpan.FromSeconds(10), "сообщение /admin send не дошло до администраторов");
             Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Привет админам")), "обычный получатель не должен видеть /admin send");
+            Assert(steveAdminMsg.ReplyMarkupHasButtonText("Ответить игроку Steve") && steveAdminMsg.ReplyMarkupHasCallbackPrefix("ar:"), "под сообщением игрока нет кнопки «Ответить игроку»: " + steveAdminMsg.ReplyMarkup);
+            string steveReplyCb = steveAdminMsg.CallbackData().First(d => d.StartsWith("ar:", StringComparison.Ordinal));
+
+            // Второе сообщение от другого игрока — своя кнопка, привязанная к Alex.
+            fake.EnqueueMessage(100, 100, "/cmd fakeadmin2");
+            TelegramCall alexAdminMsg = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение от игрока") && (c.Text ?? "").Contains("Alex") && (c.Text ?? "").Contains("Второе сообщение"), TimeSpan.FromSeconds(10), "второе сообщение /admin send не дошло");
+            Assert(alexAdminMsg.ReplyMarkupHasButtonText("Ответить игроку Alex"), "под вторым сообщением нет кнопки ответа Alex");
+            string alexReplyCb = alexAdminMsg.CallbackData().First(d => d.StartsWith("ar:", StringComparison.Ordinal));
+            Assert(steveReplyCb != alexReplyCb, "у сообщений разных игроков должны быть разные кнопки ответа");
+
+            // Кнопка под сообщением Steve: пишем ответ обычным текстом — уходит Steve.
+            fake.EnqueueCallback(100, 100, steveReplyCb, 670);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку") && (c.Text ?? "").Contains("Steve") && c.ReplyMarkupHasCallback("ar:cancel"), TimeSpan.FromSeconds(8), "кнопка «Ответить игроку Steve» не показывает подсказку");
+            fake.EnqueueMessage(100, 100, "Ответ для Стива");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Ответ отправлен игроку") && (c.Text ?? "").Contains("Steve"), TimeSpan.FromSeconds(8), "ответ для Steve не подтверждён");
+            await WaitUntilAsync(() => manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Steve", StringComparison.OrdinalIgnoreCase) && l.Contains("Ответ для Стива")), TimeSpan.FromSeconds(8), "ответ для Steve не ушёл в игру");
+            Assert(!manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Alex", StringComparison.OrdinalIgnoreCase) && l.Contains("Ответ для Стива")), "ответ для Steve не должен уходить Alex");
+
+            // Кнопка под сообщением Alex: ответ уходит именно Alex.
+            fake.EnqueueCallback(100, 100, alexReplyCb, 671);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку") && (c.Text ?? "").Contains("Alex"), TimeSpan.FromSeconds(8), "кнопка «Ответить игроку Alex» не показывает подсказку");
+            fake.EnqueueMessage(100, 100, "Ответ для Алекса");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Ответ отправлен игроку") && (c.Text ?? "").Contains("Alex"), TimeSpan.FromSeconds(8), "ответ для Alex не подтверждён");
+            await WaitUntilAsync(() => manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Alex", StringComparison.OrdinalIgnoreCase) && l.Contains("Ответ для Алекса")), TimeSpan.FromSeconds(8), "ответ для Alex не ушёл в игру");
+            Assert(!manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Steve", StringComparison.OrdinalIgnoreCase) && l.Contains("Ответ для Алекса")), "ответ для Alex не должен уходить Steve");
+
+            // Переключение: нажали «Ответить» у Steve, затем у Alex — текст уходит последнему выбранному (Alex).
+            fake.EnqueueCallback(100, 100, steveReplyCb, 672);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку") && (c.Text ?? "").Contains("Steve") && c.ReplyMarkupHasCallback("ar:cancel") && fake.Calls.Count(x => x.Method == "sendMessage" && x.ChatId == 100 && (x.Text ?? "").Contains("Ответ игроку Steve")) >= 2, TimeSpan.FromSeconds(8), "повторная кнопка Steve не сработала");
+            fake.EnqueueCallback(100, 100, alexReplyCb, 673);
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку Alex") && c.ReplyMarkupHasCallback("ar:cancel")) >= 2, TimeSpan.FromSeconds(8), "повторная кнопка Alex не сработала");
+            fake.EnqueueMessage(100, 100, "Переключились на Алекса");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Ответ отправлен игроку") && (c.Text ?? "").Contains("Alex") && (c.Text ?? "").Contains("Переключились"), TimeSpan.FromSeconds(8), "после переключения ответ не ушёл Alex");
+            Assert(!manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Steve", StringComparison.OrdinalIgnoreCase) && l.Contains("Переключились")), "после переключения на Alex ответ не должен уходить Steve");
+
+            // Отмена ответа: кнопка «Отменить ответ» сбрасывает ожидание, обычный текст снова открывает меню.
+            fake.EnqueueCallback(100, 100, steveReplyCb, 674);
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку Steve") && c.ReplyMarkupHasCallback("ar:cancel")) >= 3, TimeSpan.FromSeconds(8), "кнопка Steve (перед отменой) не сработала");
+            fake.EnqueueCallback(100, 100, "ar:cancel", 675);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку отменён"), TimeSpan.FromSeconds(8), "кнопка отмены ответа не сработала");
+            int menuCountBefore = CountCalls(fake, c => IsAdminMessage(c, "CraftHost — панель управления"));
+            fake.EnqueueMessage(100, 100, "Это не ответ игроку");
+            await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "CraftHost — панель управления")) > menuCountBefore, TimeSpan.FromSeconds(8), "после отмены обычный текст должен открывать меню");
+            Assert(!manager.GetRecentLogLines(3000).Any(l => l.Contains("Это не ответ игроку")), "после отмены текст не должен уходить игроку");
+
+            // Кнопка «Написать игроку» из карточки игрока.
+            fake.EnqueueCallback(100, 100, "pl:m:Steve", 676);
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Ответ игроку Steve") && c.ReplyMarkupHasCallback("ar:cancel")) >= 4, TimeSpan.FromSeconds(8), "кнопка «Написать игроку» не показывает подсказку");
+            fake.EnqueueMessage(100, 100, "Из карточки игрока");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Ответ отправлен игроку") && (c.Text ?? "").Contains("Steve") && (c.Text ?? "").Contains("Из карточки игрока"), TimeSpan.FromSeconds(8), "сообщение из карточки игрока не отправлено");
+            Assert(manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Steve", StringComparison.OrdinalIgnoreCase) && l.Contains("Из карточки игрока")), "сообщение из карточки игрока не ушло Steve");
 
             // /notify — уведомление всем в Telegram (и админам, и получателям), плюс кнопка-подсказка.
             fake.EnqueueCallback(100, 100, "notify", 663);
@@ -1006,6 +1057,8 @@ internal static class Program
                             System.out.println("[Server thread/INFO]: /say <текст> Отправить сообщение в чат");
                         } else if (line.equalsIgnoreCase("fakeadmin")) {
                             System.out.println("[CraftHost:AdminMessage] Steve|Привет админам");
+                        } else if (line.equalsIgnoreCase("fakeadmin2")) {
+                            System.out.println("[CraftHost:AdminMessage] Alex|Второе сообщение");
                         } else if (line.startsWith("tellraw @a ")) {
                             String json = line.substring("tellraw @a ".length());
                             StringBuilder sb = new StringBuilder();
