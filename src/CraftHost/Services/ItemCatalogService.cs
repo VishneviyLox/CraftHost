@@ -38,6 +38,19 @@ public sealed class ItemCatalogService
         }
     }
 
+    public string GetName(string? itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return "";
+        EnsureBuilt();
+        string id = itemId.Trim().ToLowerInvariant();
+        List<ItemCatalogEntry> all;
+        lock (_sync)
+        {
+            all = _entries ?? new List<ItemCatalogEntry>();
+        }
+        return all.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase))?.Name ?? "";
+    }
+
     public string GetDescription(string? itemId)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return "";
@@ -268,6 +281,64 @@ public sealed class ItemCatalogService
             if (clean.Length == 0) continue;
             return clean.Length > 400 ? clean[..400] + "…" : clean;
         }
+
+        // GTCEu-инструменты: описание из item.gtceu.tool.<tool>.tooltip (например, «Удерживайте ЛКМ, чтобы демонтировать механизм»).
+        if (ns.Equals("gtceu", StringComparison.OrdinalIgnoreCase))
+        {
+            string[] parts = path.Split('_', StringSplitOptions.RemoveEmptyEntries);
+            for (int i = parts.Length - 1; i >= 1; i--)
+            {
+                string tool = string.Join('_', parts[i..]);
+                string tooltipKey = $"item.gtceu.tool.{tool}.tooltip";
+                string? tv = null;
+                if (ru.TryGetValue(tooltipKey, out string? rtv) && !string.IsNullOrWhiteSpace(rtv)) tv = rtv;
+                else if (en.TryGetValue(tooltipKey, out string? etv) && !string.IsNullOrWhiteSpace(etv)) tv = etv;
+                if (tv != null)
+                {
+                    string cleanTooltip = CleanName(tv);
+                    if (cleanTooltip.Length > 0) return cleanTooltip.Length > 400 ? cleanTooltip[..400] + "…" : cleanTooltip;
+                }
+            }
+        }
+
+        // TFC-инструменты из металла: tfc:metal/pickaxe/bronze → категория, материал, мод.
+        if (ns.Equals("tfc", StringComparison.OrdinalIgnoreCase) && path.StartsWith("metal/", StringComparison.OrdinalIgnoreCase))
+        {
+            string[] parts = path.Split('/');
+            if (parts.Length >= 3)
+            {
+                string tool = parts[1];
+                string material = parts[2];
+                string? materialName = ru.TryGetValue($"metal.tfc.{material}", out string? mr) && !string.IsNullOrWhiteSpace(mr) ? mr
+                    : en.TryGetValue($"metal.tfc.{material}", out string? me) && !string.IsNullOrWhiteSpace(me) ? me : null;
+                string? category = ru.TryGetValue("tfc.creative_tab.metals", out string? cr) && !string.IsNullOrWhiteSpace(cr) ? cr
+                    : en.TryGetValue("tfc.creative_tab.metals", out string? ce) && !string.IsNullOrWhiteSpace(ce) ? ce : null;
+                string toolName = tool switch
+                {
+                    "pickaxe" => "Кирка",
+                    "axe" => "Топор",
+                    "shovel" => "Лопата",
+                    "hoe" => "Мотыга",
+                    "hammer" => "Молот",
+                    "chisel" => "Зубило",
+                    "sword" => "Меч",
+                    "knife" => "Нож",
+                    "mace" => "Булава",
+                    "saw" => "Пила",
+                    "propick" => "Рудный компас",
+                    "scythe" => "Коса",
+                    "shears" => "Ножницы",
+                    _ => tool
+                };
+                var lines = new List<string>();
+                if (!string.IsNullOrWhiteSpace(category)) lines.Add(category!);
+                if (!string.IsNullOrWhiteSpace(materialName)) lines.Add($"Материал: {materialName} · Инструмент: {toolName}");
+                else lines.Add($"Инструмент: {toolName}");
+                lines.Add("TerraFirmaCraft");
+                return string.Join("\n", lines);
+            }
+        }
+
         return "";
     }
 

@@ -653,6 +653,8 @@ internal static class Program
             AddText("assets/testmod/models/item/electric_jetpack/0.json", "{}");
             AddText("assets/testmod/lang/ru_ru.json", "{\"item.testmod.ruby\":\"Рубин\",\"item.testmod.ruby.tooltip\":\"Блестящий камень для крафта\",\"item.testmod.metal.shield\":\"Щит\",\"item.testmod.coke_gem\":\"Кокс\",\"block.testmod.ore_block\":\"Рудный блок\",\"item.testmod.bucket\":\"Ведро (%s)\",\"item.testmod.en.description_0\":\"Ломает кости при ударе\"}");
             AddText("assets/testmod/lang/en_us.json", "{\"item.testmod.only_en\":\"Only English\"}");
+            AddText("assets/tfc/models/item/metal/pickaxe/bronze.json", "{}");
+            AddText("assets/tfc/lang/ru_ru.json", "{\"item.tfc.metal.pickaxe.bronze\":\"Бронзовая кирка\",\"metal.tfc.bronze\":\"Бронза\",\"tfc.creative_tab.metals\":\"TFC Металлические предметы и блоки\"}");
             AddText("assets/gtceu/models/item/wrought_iron_wrench.json", "{}");
             AddText("assets/gtceu/lang/ru_ru.json", "{\"material.gtceu.wrought_iron\":\"Кованое железо\",\"item.gtceu.tool.wrench\":\"Ключ (%s)\"}");
         }
@@ -677,6 +679,9 @@ internal static class Program
         Assert(catalog.Search("unknown_thing").Any(e => e.Id == "testmod:unknown_thing" && e.Name == "Unknown thing"), "pretty fallback name");
         Assert(catalog.Search("кованое").Any(e => e.Id == "gtceu:wrought_iron_wrench" && e.Name == "Ключ (Кованое железо)"), "GTCEu dynamic tool name synthesized from material + tool lang keys");
         Assert(catalog.GetDescription("testmod:ruby") == "Блестящий камень для крафта", "item tooltip description from lang: " + catalog.GetDescription("testmod:ruby"));
+        Assert(catalog.GetName("tfc:metal/pickaxe/bronze") == "Бронзовая кирка", "TFC slash-id item name from dotted lang key: " + catalog.GetName("tfc:metal/pickaxe/bronze"));
+        string tfcDesc = catalog.GetDescription("tfc:metal/pickaxe/bronze");
+        Assert(tfcDesc.Contains("Бронза") && tfcDesc.Contains("Кирка") && tfcDesc.Contains("TerraFirmaCraft"), "TFC tool description: " + tfcDesc);
         return Task.CompletedTask;
     }
 

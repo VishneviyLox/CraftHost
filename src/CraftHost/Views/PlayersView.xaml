@@ -35,7 +35,7 @@
             <Button Style="{StaticResource InventorySlotButton}"
                     Command="{Binding DataContext.SelectSlotCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                     CommandParameter="{Binding}"
-                    ToolTip="{Binding Tooltip}"
+                    ToolTipService.IsEnabled="False"
                     MouseEnter="OnSlotMouseEnter"
                     MouseLeave="OnSlotMouseLeave"
                     MouseRightButtonUp="OnSlotRightClick">
@@ -596,13 +596,10 @@
                             </Border>
                         </Grid>
                         <StackPanel Grid.Column="1">
-                            <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding ItemId}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0"/>
-                            <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,6,0,0" MaxHeight="120" TextTrimming="CharacterEllipsis"
+                            <TextBlock Text="{Binding DisplayName}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,5,0,0" MaxHeight="150" TextTrimming="CharacterEllipsis"
                                        Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}}"/>
-                            <TextBlock FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0">
-                                <Run Text="В стаке: "/><Run Text="{Binding Count, Mode=OneWay}"/><Run Text=" · ПКМ — быстрые действия"/>
-                            </TextBlock>
+                            <TextBlock Text="ПКМ — быстрые действия" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,0"/>
                         </StackPanel>
                     </Grid>
                 </Border>

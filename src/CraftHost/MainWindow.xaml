@@ -69,7 +69,7 @@
                 </Border>
                 <TextBlock Text="CraftHost" FontFamily="{StaticResource DisplayFont}" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
                 <Border Background="#16232F" CornerRadius="6" Padding="6,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="v1.6" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
+                    <TextBlock Text="v1.6.1" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}"/>
                 </Border>
             </StackPanel>
 

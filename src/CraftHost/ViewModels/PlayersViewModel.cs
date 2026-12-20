@@ -28,6 +28,7 @@ public sealed class InventorySlotViewModel : ObservableObject
     private ImageSource? _icon;
     private bool _isSelected;
     private string _description = "";
+    private string _displayName = "";
 
     public int Slot { get; init; }
     public string SlotLabel => PlayersViewModel.GetSlotLabel(Slot);
@@ -54,11 +55,12 @@ public sealed class InventorySlotViewModel : ObservableObject
     {
         get
         {
+            if (!string.IsNullOrWhiteSpace(_displayName)) return _displayName;
             string id = _itemId ?? "";
             int colon = id.IndexOf(':');
             string path = colon >= 0 ? id[(colon + 1)..] : id;
             if (string.IsNullOrWhiteSpace(path)) return "";
-            string pretty = path.Replace('_', ' ');
+            string pretty = path.Replace('_', ' ').Replace('/', ' ');
             return char.ToUpperInvariant(pretty[0]) + pretty[1..];
         }
     }
@@ -73,12 +75,13 @@ public sealed class InventorySlotViewModel : ObservableObject
         set => SetProperty(ref _isSelected, value);
     }
 
-    public void SetItem(string id, int count, ImageSource? icon, string description = "")
+    public void SetItem(string id, int count, ImageSource? icon, string description = "", string displayName = "")
     {
         _itemId = id;
         _count = count;
         _icon = icon;
         _description = description ?? "";
+        _displayName = displayName ?? "";
         NotifyAll();
     }
 
@@ -88,6 +91,7 @@ public sealed class InventorySlotViewModel : ObservableObject
         _count = 0;
         _icon = null;
         _description = "";
+        _displayName = "";
         NotifyAll();
     }
 
@@ -665,7 +669,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         if (SelectedSlot == null) return;
         if (!TryValidateEditor(out string id, out int count)) return;
         ImageSource? icon = _itemIcons.GetIcon(id);
-        SelectedSlot.SetItem(id, count, icon, _catalog.GetDescription(id));
+        SelectedSlot.SetItem(id, count, icon, _catalog.GetDescription(id), _catalog.GetName(id));
         RefreshInventoryCommands();
         InventoryStatusText = icon != null
             ? $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}): {SelectedSlot.DisplayName} ×{count}. Иконка взята из ресурсов сборки."
@@ -690,7 +694,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             return;
         }
         ImageSource? icon = _itemIcons.GetIcon(id);
-        free.SetItem(id, count, icon, _catalog.GetDescription(id));
+        free.SetItem(id, count, icon, _catalog.GetDescription(id), _catalog.GetName(id));
         SelectSlot(free);
         InventoryStatusText = $"Предмет {free.DisplayName} ×{count} добавлен в слот {free.Slot} ({free.SlotLabel}).";
     }
@@ -736,7 +740,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
                 }
                 string description = ExtractItemDescription(item);
                 if (description.Length == 0) description = _catalog.GetDescription(item.Id);
-                slot.SetItem(item.Id, item.Count, _itemIcons.GetIcon(item.Id), description);
+                slot.SetItem(item.Id, item.Count, _itemIcons.GetIcon(item.Id), description, _catalog.GetName(item.Id));
             }
             OnPropertyChanged(nameof(HasExtraSlots));
 
