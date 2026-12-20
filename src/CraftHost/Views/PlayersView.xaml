@@ -306,6 +306,12 @@
                                 <Button Style="{StaticResource SecondaryButton}" Command="{Binding BanToggleCommand}" Content="{Binding BanButtonText}" Margin="0,0,8,8"/>
                                 <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpToggleCommand}" Content="{Binding OpButtonText}" Margin="0,0,8,8"/>
                                 <Button Style="{StaticResource SecondaryButton}" Command="{Binding WhitelistToggleCommand}" Content="{Binding WhitelistButtonText}" Margin="0,0,8,8"/>
+                                <Button Style="{StaticResource DangerButton}" Command="{Binding DeletePlayerCommand}" Margin="0,0,8,8">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock Text="Удалить игрока"/>
+                                    </StackPanel>
+                                </Button>
                             </WrapPanel>
 
                             <Grid Margin="0,8,0,0">
@@ -326,13 +332,6 @@
                                                Text="Игрок не сможет отправлять сообщения администраторам командой /admin send — при попытке получит отказ. Работает через KubeJS-скрипт (файл crafthost/admin-send-blocked.txt), не требует перезапуска сервера."/>
                                 </StackPanel>
                             </Border>
-
-                            <Button Style="{StaticResource DangerButton}" Command="{Binding DeletePlayerCommand}" HorizontalAlignment="Left" Margin="0,12,0,0">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="&#xE74D;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                    <TextBlock Text="Удалить игрока с сервера"/>
-                                </StackPanel>
-                            </Button>
                         </StackPanel>
                     </ScrollViewer>
                 </Grid>
