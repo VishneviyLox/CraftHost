@@ -28,6 +28,7 @@ internal static class Program
             ("NbtFile и PlayerService: игроки, инвентарь, сохранение с бэкапом", TestPlayerService),
             ("ItemIconService: иконки из моделей, блоков и динамических предметов", TestItemIconService),
             ("ServerCommandHelper: /say → цветной tellraw, /admin send скрипт", TestServerCommandHelper),
+            ("BlueMapService: определение мода, порт и профили экономии ресурсов", TestBlueMapService),
             ("ServerManager: запуск скрипта, консоль, остановка", TestServerManagerScript),
             ("ServerManager: аварийное завершение и автоперезапуск", TestServerManagerCrash),
             ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
@@ -540,6 +541,53 @@ internal static class Program
         string plainDir = Path.Combine(temp.Path, "no-kubejs");
         Directory.CreateDirectory(plainDir);
         Assert(!AdminCommandScript.EnsureInstalled(plainDir), "no script for servers without KubeJS");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestBlueMapService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        var service = new BlueMapService(env.Settings, new NetworkAddressResolver(), new JavaLocator());
+
+        BlueMapStatus none = service.Detect();
+        Assert(!none.Installed && none.Port == 8100 && none.LocalUrl == "http://127.0.0.1:8100/", "BlueMap not installed by default");
+        Assert(!service.ApplyPreset(BlueMapPreset.Economy).Success, "preset without config must fail gracefully");
+
+        string mods = Path.Combine(serverDir, "mods");
+        string configDir = Path.Combine(serverDir, "config", "bluemap");
+        string mapsDir = Path.Combine(configDir, "maps");
+        Directory.CreateDirectory(mods);
+        Directory.CreateDirectory(mapsDir);
+        File.WriteAllBytes(Path.Combine(mods, "BlueMap-3.21-forge-1.20.jar"), [1, 2, 3]);
+        File.WriteAllText(Path.Combine(configDir, "webserver.conf"), "# web\nenabled: true\nport: 8111\n");
+        File.WriteAllText(Path.Combine(configDir, "core.conf"),
+            "# core\naccept-download: false\ndata: \"bluemap\"\nrender-thread-count: -2\nscan-for-mod-resources: true\nmetrics: true\n");
+        File.WriteAllText(Path.Combine(mapsDir, "overworld.conf"), "world: \"world\"\nrender-edges: true\nsave-hires-layer: true\n");
+
+        BlueMapStatus detected = service.Detect();
+        Assert(detected.Installed && detected.Version == "3.21" && detected.Port == 8111 && detected.LocalUrl == "http://127.0.0.1:8111/", "BlueMap detect: " + detected);
+        Assert(detected.ConfigExists && !detected.AcceptDownload && detected.RenderThreads == -2 && detected.MapCount == 1, "BlueMap config parse: " + detected);
+
+        BlueMapOperationResult eco = service.ApplyPreset(BlueMapPreset.Economy);
+        Assert(eco.Success, "economy preset applied: " + eco.Message);
+        string core = File.ReadAllText(Path.Combine(configDir, "core.conf"));
+        string map = File.ReadAllText(Path.Combine(mapsDir, "overworld.conf"));
+        Assert(core.Contains("accept-download: true") && core.Contains("render-thread-count: 1") && core.Contains("metrics: false"), "economy core.conf: " + core);
+        Assert(map.Contains("render-edges: false") && map.Contains("save-hires-layer: false"), "economy map.conf: " + map);
+        Assert(core.Contains("# core") && map.Contains("world: \"world\""), "comments and other keys preserved");
+
+        Assert(service.ApplyPreset(BlueMapPreset.Balanced).Success, "balanced preset");
+        core = File.ReadAllText(Path.Combine(configDir, "core.conf"));
+        map = File.ReadAllText(Path.Combine(mapsDir, "overworld.conf"));
+        Assert(core.Contains("render-thread-count: 2") && map.Contains("render-edges: false") && map.Contains("save-hires-layer: true"), "balanced values: " + core + " | " + map);
+
+        Assert(service.ApplyPreset(BlueMapPreset.Maximum).Success, "maximum preset");
+        core = File.ReadAllText(Path.Combine(configDir, "core.conf"));
+        map = File.ReadAllText(Path.Combine(mapsDir, "overworld.conf"));
+        Assert(core.Contains("render-thread-count: " + Math.Max(2, Environment.ProcessorCount / 2)) && map.Contains("render-edges: true") && map.Contains("save-hires-layer: true"), "maximum values: " + core + " | " + map);
+        Assert(service.Detect().AcceptDownload, "accept-download enabled after preset");
         return Task.CompletedTask;
     }
 

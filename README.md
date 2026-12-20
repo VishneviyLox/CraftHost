@@ -1,10 +1,10 @@
 # CraftHost
 
-[![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.2.0.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.2.0/CraftHost-Setup-1.2.0.exe)
+[![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.3.0.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.3.0/CraftHost-Setup-1.3.0.exe)
 
-**CraftHost** — приложение для Windows, которое превращает ваш ПК в удобный хостинг Minecraft-сервера: запуск и остановка сервера, мониторинг ресурсов, консоль, резервные копии, настройка `server.properties`, вкладка игроков с инвентарём «как в игре» и Telegram-бот для удалённого управления.
+**CraftHost** — приложение для Windows, которое превращает ваш ПК в удобный хостинг Minecraft-сервера: запуск и остановка сервера, мониторинг ресурсов, консоль, резервные копии, настройка `server.properties`, вкладка игроков с инвентарём «как в игре», карта мира BlueMap и Telegram-бот для удалённого управления.
 
-Написано на **C# / .NET 10 / WPF** без сторонних NuGet-пакетов — нужны только Windows 10/11 x64 и стандартные библиотеки .NET.
+Написано на **C# / .NET 10 / WPF**. Единственная внешняя библиотека — Microsoft WebView2 для встроенной карты мира; всё остальное — стандартные библиотеки .NET и Windows.
 
 ![Обзор сервера](docs/screenshots/dashboard_running.png)
 
@@ -23,6 +23,7 @@
   - [Telegram-бот](#telegram-бот)
 - [Голосовой чат](#голосовой-чат)
 - [Карты Xaero](#карты-xaero)
+- [Карта мира (BlueMap)](#карта-мира-bluemap)
 - [Сеть и доступ друзей](#сеть-и-доступ-друзей)
 - [Сборка из исходников](#сборка-из-исходников)
 - [Технологии](#технологии)
@@ -31,7 +32,7 @@
 
 ## Установка
 
-1. Скачайте установщик: **[CraftHost-Setup-1.2.0.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.2.0/CraftHost-Setup-1.2.0.exe)** (около 50 МБ).
+1. Скачайте установщик: **[CraftHost-Setup-1.3.0.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.3.0/CraftHost-Setup-1.3.0.exe)** (около 50 МБ).
 2. Запустите файл. Права администратора не требуются: приложение ставится в `%LOCALAPPDATA%\Programs\CraftHost`.
 3. При предупреждении Windows SmartScreen («Неизвестный издатель») нажмите **«Подробнее» → «Выполнить в любом случае»** — установщик не подписан платным сертификатом.
 4. Выберите, создавать ли ярлык на рабочем столе (ярлык в меню «Пуск» создаётся всегда), и нажмите **«Установить»**.
@@ -291,6 +292,40 @@ powershell -ExecutionPolicy Bypass -File scripts\transfer-xaero-map.ps1 -Minecra
 
 ---
 
+## Карта мира (BlueMap)
+
+Вкладка **«Карта»** в боковом меню — это веб-карта вашего сервера на основе [BlueMap](https://modrinth.com/mod/bluemap). BlueMap — **серверный мод**: игрокам ничего устанавливать не нужно, карта открывается в браузере или прямо внутри CraftHost (встроенный WebView2).
+
+![Карта мира BlueMap](docs/screenshots/map.png)
+
+### Установка и открытие
+
+1. Откройте вкладку **«Карта»** и нажмите **«Установить BlueMap»** — CraftHost скачает с Modrinth версию мода, совместимую с вашим ядром (Forge, NeoForge, Fabric, Paper, Purpur), версией Minecraft и версией Java сервера (для Java 17 выбирается BlueMap 3.x, для Java 21 — актуальная 5.x).
+2. Запустите сервер один раз: BlueMap создаст `config/bluemap`, запустит веб-сервер (по умолчанию порт **8100**) и начнёт рендер карты. Первый рендер может занять время.
+3. Нажмите **«Обновить»**, затем **«Открыть карту здесь»** — карта появится прямо во вкладке. Кнопки **«В браузере»**, **«Для друзей»** (адрес Radmin/Hamachi) и **«Копировать адрес»** открывают/копируют ссылку. Для друзей откройте входящий TCP-порт карты (8100) в брандмауэре.
+4. Пока карта закрыта или вкладка не открыта, WebView2 не запускается и не расходует память. При остановке сервера встроенная карта автоматически закрывается.
+
+### Как оптимизировать ресурсы
+
+BlueMap рендерит карту внутри сервера и расходует CPU, RAM и диск (тайлы карты). В блоке **«Оптимизация ресурсов BlueMap»** три профиля — они меняют `config/bluemap/core.conf` и `config/bluemap/maps/*.conf`:
+
+| Профиль | Потоки рендера | Края чанков | HD-слои | Кому подходит |
+|---|---|---|---|---|
+| **Экономный** | 1 | выкл | выкл | слабый ПК, сервер и клиент Minecraft на одной машине: минимальная нагрузка на CPU и диск |
+| **Сбалансированный** | 2 | выкл | вкл | обычный ПК: рендер быстрее, качество выше |
+| **Максимум** | половина ядер ПК | вкл | вкл | мощный ПК: максимальное качество и скорость рендера |
+
+Дополнительно профиль включает `accept-download: true` (без него BlueMap не скачает ресурсы Minecraft и не сможет рендерить) и отключает отправку метрик. Изменения применяются после перезапуска сервера.
+
+Советы по экономии:
+
+- не запускайте BlueMap одновременно с тяжёлым клиентом Minecraft на одном ПК без нужды — рендер идёт только при новых исследованных чанках, но первый проход самый тяжёлый;
+- начните с **«Экономного»** профиля, при необходимости переключитесь на «Сбалансированный»;
+- карта хранится в `<папка сервера>\bluemap` — при нехватке места можно удалить папку (карта отрендерится заново);
+- если сервер и так едва умещается в память, увеличьте ОЗУ сервера на 0,5–1 ГБ или используйте Dynmap как более лёгкую альтернативу.
+
+---
+
 ## Сеть и доступ друзей
 
 CraftHost показывает несколько адресов для подключения:
@@ -328,7 +363,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\CraftHost.iss
 ```
 
-Готовый установщик появится в `dist\installer\CraftHost-Setup-1.2.0.exe`.
+Готовый установщик появится в `dist\installer\CraftHost-Setup-1.3.0.exe`.
 
 ---
 
@@ -336,6 +371,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
 
 - .NET 10, WPF, C# 14 (nullable reference types, file-scoped namespaces, `GeneratedRegex`).
 - Windows Forms `NotifyIcon` — только для значка в системном трее.
+- Microsoft.Web.WebView2 — встроенный просмотр веб-карты BlueMap во вкладке «Карта».
 - `System.Text.Json`, `HttpClient`, `ZipArchive`, `Process`, P/Invoke (`kernel32`, `crypt32`), DPAPI для шифрования токенов.
 - Telegram Bot API напрямую (long polling, `getMe`, `getUpdates`, `sendMessage`, `editMessageText`, `answerCallbackQuery`), с поддержкой SOCKS5/HTTP-прокси.
 - Inno Setup — установщик.
@@ -356,7 +392,7 @@ CraftHost/
 │  ├─ ViewModels/                   Main, Dashboard, Players, Console, Settings, Backups, Telegram
 │  ├─ Views/                        WPF-страницы и диалоги
 │  └─ Resources/                    тёмная тема и стили
-├─ tests/CraftHost.Tests/           консольный тест-раннер (15 базовых тестов)
+├─ tests/CraftHost.Tests/           консольный тест-раннер (16 базовых тестов)
 └─ docs/screenshots/                скриншоты для документации
 ```
 

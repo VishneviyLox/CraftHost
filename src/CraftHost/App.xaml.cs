@@ -70,6 +70,7 @@ public partial class App : Application
             var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog);
             var autoStart = new AutoStartService(appLog);
             var firewall = new FirewallService();
+            var blueMap = new BlueMapService(settingsService, addresses, javaLocator);
             var dialogs = new DialogService();
 
             Services = new AppServices
@@ -87,6 +88,7 @@ public partial class App : Application
                 ServerManager = serverManager,
                 Players = new PlayerService(settingsService, serverManager),
                 ItemIcons = new ItemIconService(settingsService),
+                BlueMap = blueMap,
                 Monitor = monitor,
                 TelegramBot = telegramBot,
                 AutoStart = autoStart,

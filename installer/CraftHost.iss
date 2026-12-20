@@ -3,7 +3,7 @@
 ; Requires published single-file EXE in dist\win-x64\CraftHost.exe (run scripts\publish.ps1 first).
 
 #define MyAppName "CraftHost"
-#define MyAppVersion "1.2.0"
+#define MyAppVersion "1.3.0"
 #define MyAppPublisher "CraftHost"
 #define MyAppURL "https://github.com/VishneviyLox/CraftHost"
 #define MyAppExeName "CraftHost.exe"
