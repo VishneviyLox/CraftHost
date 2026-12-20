@@ -87,4 +87,10 @@ public sealed class AppPreferences
 
     /// <summary>Ставить рендер BlueMap на паузу (/bluemap stop), пока карта не открыта в CraftHost.</summary>
     public bool PauseBlueMapWhenClosed { get; set; } = true;
+
+    /// <summary>Цвет префикса [Server] в сообщениях сервера в Minecraft (tellraw).</summary>
+    public string ServerMessagePrefixColor { get; set; } = "gold";
+
+    /// <summary>Цвет текста сообщений сервера в Minecraft (tellraw).</summary>
+    public string ServerMessageTextColor { get; set; } = "yellow";
 }

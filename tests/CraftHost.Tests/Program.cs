@@ -465,6 +465,28 @@ internal static class Program
         try { service.SaveInventory(uuid, new List<InventoryItem> { new() { Slot = 0, Id = "bad id", Count = 1 } }, 0, 20, 20); }
         catch (InvalidOperationException) { rejected = true; }
         Assert(rejected, "invalid item id must be rejected");
+
+        // Полное удаление игрока с сервера.
+        string advDir = Path.Combine(serverDir, "world", "advancements");
+        string statsDir = Path.Combine(serverDir, "world", "stats");
+        Directory.CreateDirectory(advDir);
+        Directory.CreateDirectory(statsDir);
+        File.WriteAllText(Path.Combine(advDir, uuid + ".json"), "{}");
+        File.WriteAllText(Path.Combine(statsDir, uuid + ".json"), "{}");
+        string opsJson = "[{\"uuid\":\"" + uuid + "\",\"name\":\"Тестер\",\"level\":4}]";
+        File.WriteAllText(Path.Combine(serverDir, "ops.json"), opsJson);
+        File.WriteAllText(Path.Combine(serverDir, "whitelist.json"), opsJson);
+        File.WriteAllText(Path.Combine(serverDir, "usercache.json"), "[{\"name\":\"Тестер\",\"uuid\":\"" + uuid + "\"}]");
+        File.WriteAllText(Path.Combine(serverDir, "banned-players.json"), "[{\"uuid\":\"" + uuid + "\",\"name\":\"Тестер\",\"reason\":\"x\",\"expires\":\"forever\"}]");
+        IReadOnlyList<string> deleted = service.DeletePlayer(uuid, "Тестер");
+        Assert(deleted.Count >= 6, "deleted files/entries count: " + deleted.Count);
+        Assert(!File.Exists(datPath) && !File.Exists(Path.Combine(advDir, uuid + ".json")) && !File.Exists(Path.Combine(statsDir, uuid + ".json")), "player files removed");
+        Assert(!File.Exists(Path.Combine(teamsDir, uuid + ".snbt")), "ftbteams player file removed");
+        Assert(!File.ReadAllText(Path.Combine(serverDir, "ops.json")).Contains("Тестер"), "ops entry removed");
+        Assert(!File.ReadAllText(Path.Combine(serverDir, "whitelist.json")).Contains(uuid), "whitelist entry removed");
+        Assert(!File.ReadAllText(Path.Combine(serverDir, "usercache.json")).Contains("Тестер"), "usercache entry removed");
+        Assert(!File.ReadAllText(Path.Combine(serverDir, "banned-players.json")).Contains("Тестер"), "ban entry removed");
+        Assert(service.GetPlayers().All(p => p.Uuid != uuid), "deleted player no longer listed");
         return Task.CompletedTask;
     }
 
@@ -528,6 +550,10 @@ internal static class Program
         Assert(rewritten.StartsWith("tellraw @a "), "say must be rewritten to tellraw: " + rewritten);
         Assert(rewritten.Contains("\"[Server] \"") && rewritten.Contains("\"gold\"") && rewritten.Contains("\"yellow\""), "server prefix and colors: " + rewritten);
         Assert(rewritten.Contains("Привет, мир!"), "cyrillic message kept");
+        string customColors = ServerCommandHelper.RewriteForServer("say Тест", "aqua", "green");
+        Assert(customColors.Contains("\"aqua\"") && customColors.Contains("\"green\""), "custom colors applied: " + customColors);
+        string badColors = ServerCommandHelper.RewriteForServer("say Тест", "notacolor", "alsobad");
+        Assert(badColors.Contains("\"gold\"") && badColors.Contains("\"yellow\""), "invalid colors fall back to gold/yellow");
         Assert(ServerCommandHelper.RewriteForServer("list").Equals("list", StringComparison.Ordinal), "other commands untouched");
         string privateMsg = ServerCommandHelper.BuildPrivateTellraw("Steve", "Привет");
         Assert(privateMsg.StartsWith("tellraw Steve ") && privateMsg.Contains("\"green\"") && privateMsg.Contains("Привет"), "private tellraw: " + privateMsg);
@@ -544,6 +570,14 @@ internal static class Program
         string plainDir = Path.Combine(temp.Path, "no-kubejs");
         Directory.CreateDirectory(plainDir);
         Assert(!AdminCommandScript.EnsureInstalled(plainDir), "no script for servers without KubeJS");
+
+        // Запрет /admin send через файл crafthost/admin-send-blocked.txt
+        string kjsServer = Path.Combine(temp.Path, "kubejs-server");
+        AdminCommandScript.SetBlocked(kjsServer, "Spammer", true);
+        Assert(AdminCommandScript.IsBlocked(kjsServer, "spammer") && AdminCommandScript.GetBlocked(kjsServer).Contains("Spammer"), "admin send blocked list stores player");
+        Assert(script.Contains("admin-send-blocked.txt"), "KubeJS script checks blocked list");
+        AdminCommandScript.SetBlocked(kjsServer, "Spammer", false);
+        Assert(!AdminCommandScript.IsBlocked(kjsServer, "Spammer"), "admin send unblock works");
         return Task.CompletedTask;
     }
 
@@ -617,7 +651,7 @@ internal static class Program
             AddText("assets/testmod/models/item/ore_block.json", "{}");
             AddText("assets/testmod/models/item/electric_jetpack.json", "{}");
             AddText("assets/testmod/models/item/electric_jetpack/0.json", "{}");
-            AddText("assets/testmod/lang/ru_ru.json", "{\"item.testmod.ruby\":\"Рубин\",\"item.testmod.metal.shield\":\"Щит\",\"item.testmod.coke_gem\":\"Кокс\",\"block.testmod.ore_block\":\"Рудный блок\",\"item.testmod.bucket\":\"Ведро (%s)\",\"item.testmod.en.description_0\":\"Ломает кости при ударе\"}");
+            AddText("assets/testmod/lang/ru_ru.json", "{\"item.testmod.ruby\":\"Рубин\",\"item.testmod.ruby.tooltip\":\"Блестящий камень для крафта\",\"item.testmod.metal.shield\":\"Щит\",\"item.testmod.coke_gem\":\"Кокс\",\"block.testmod.ore_block\":\"Рудный блок\",\"item.testmod.bucket\":\"Ведро (%s)\",\"item.testmod.en.description_0\":\"Ломает кости при ударе\"}");
             AddText("assets/testmod/lang/en_us.json", "{\"item.testmod.only_en\":\"Only English\"}");
             AddText("assets/gtceu/models/item/wrought_iron_wrench.json", "{}");
             AddText("assets/gtceu/lang/ru_ru.json", "{\"material.gtceu.wrought_iron\":\"Кованое железо\",\"item.gtceu.tool.wrench\":\"Ключ (%s)\"}");
@@ -642,6 +676,7 @@ internal static class Program
         Assert(catalog.Search("only english").Any(e => e.Id == "testmod:only_en" && e.Name == "Only English"), "en_us fallback");
         Assert(catalog.Search("unknown_thing").Any(e => e.Id == "testmod:unknown_thing" && e.Name == "Unknown thing"), "pretty fallback name");
         Assert(catalog.Search("кованое").Any(e => e.Id == "gtceu:wrought_iron_wrench" && e.Name == "Ключ (Кованое железо)"), "GTCEu dynamic tool name synthesized from material + tool lang keys");
+        Assert(catalog.GetDescription("testmod:ruby") == "Блестящий камень для крафта", "item tooltip description from lang: " + catalog.GetDescription("testmod:ruby"));
         return Task.CompletedTask;
     }
 
@@ -1101,6 +1136,21 @@ internal static class Program
             fake.EnqueueCallback(100, 100, $"sch:d:{scheduledId}", 685);
             await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Задача удалена"), TimeSpan.FromSeconds(8), "кнопка удаления задачи не сработала");
             Assert(testScheduler.GetTasks().Count == 0, "задача не удалена из планировщика");
+
+            // Кнопочные действия без ручного ввода команд: сообщение в игру и whitelist add.
+            fake.EnqueueCallback(100, 100, "say", 686);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Сообщение в игру") && c.ReplyMarkupHasCallback("input:cancel"), TimeSpan.FromSeconds(8), "кнопка «Написать в игру» не показывает подсказку");
+            fake.EnqueueMessage(100, 100, "Привет из кнопки");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Сообщение отправлено в чат сервера"), TimeSpan.FromSeconds(8), "сообщение в игру из кнопки не отправлено");
+            await WaitUntilAsync(() => serverLogs.Any(e => e.Message.Contains("tellraw @a") && e.Message.Contains("Привет из кнопки")) || manager.GetRecentLogLines(3000).Any(l => l.Contains("Привет из кнопки")), TimeSpan.FromSeconds(8), "сообщение в игру не дошло до сервера");
+
+            fake.EnqueueCallback(100, 100, "wl", 687);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Whitelist") && c.ReplyMarkupHasCallback("wl:add") && c.ReplyMarkupHasCallback("wl:rem"), TimeSpan.FromSeconds(8), "нет экрана whitelist с кнопками");
+            fake.EnqueueCallback(100, 100, "wl:add", 688);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Отправьте ник игрока"), TimeSpan.FromSeconds(8), "кнопка добавления в whitelist не просит ник");
+            fake.EnqueueMessage(100, 100, "Alex");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "whitelist add Alex"), TimeSpan.FromSeconds(8), "whitelist add не выполнен");
+            await WaitUntilAsync(() => manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:whitelist add Alex", StringComparison.OrdinalIgnoreCase)), TimeSpan.FromSeconds(8), "whitelist add не дошёл до консоли");
 
             // Личное сообщение игроку через цветной tellraw.
             fake.EnqueueMessage(100, 100, "/msg Steve Привет из Telegram");

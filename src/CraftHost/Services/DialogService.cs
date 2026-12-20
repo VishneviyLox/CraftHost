@@ -12,6 +12,7 @@ public interface IDialogService
 {
     Task<bool> ConfirmAsync(string title, string message, string confirmText = "Подтвердить", string? cancelText = "Отмена", string? linkText = null, string? linkUrl = null);
     BanDialogResult? ShowBanDialog(string playerName);
+    bool ConfirmDeletePlayer(string playerName);
     Task AlertAsync(string title, string message);
     string? PickFolder(string title, string? initialDirectory = null);
     string? PickFile(string title, string filter, string? initialDirectory = null);
@@ -52,6 +53,22 @@ public sealed class DialogService : IDialogService
             dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
         }
         return dialog.ShowDialog() == true ? dialog.Result : null;
+    }
+
+    public bool ConfirmDeletePlayer(string playerName)
+    {
+        var dialog = new DeletePlayerDialog(playerName);
+        Window? owner = Application.Current?.MainWindow;
+        if (owner is { IsVisible: true })
+        {
+            dialog.Owner = owner;
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        }
+        else
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        return dialog.ShowDialog() == true;
     }
 
     public Task AlertAsync(string title, string message) => ConfirmAsync(title, message, "Понятно", null);

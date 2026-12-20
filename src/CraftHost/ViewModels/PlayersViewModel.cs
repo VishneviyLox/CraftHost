@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Threading;
 using CraftHost.Infrastructure;
 using CraftHost.Models;
 using CraftHost.Services;
@@ -26,6 +27,7 @@ public sealed class InventorySlotViewModel : ObservableObject
     private int _count;
     private ImageSource? _icon;
     private bool _isSelected;
+    private string _description = "";
 
     public int Slot { get; init; }
     public string SlotLabel => PlayersViewModel.GetSlotLabel(Slot);
@@ -38,6 +40,8 @@ public sealed class InventorySlotViewModel : ObservableObject
     public ImageSource? Icon => _icon;
     public bool HasIcon => _icon != null;
     public bool ShowLetter => HasItem && _icon == null;
+    public string Description => _description;
+    public bool HasDescription => !string.IsNullOrWhiteSpace(_description);
     public string IconLetter
     {
         get
@@ -69,11 +73,12 @@ public sealed class InventorySlotViewModel : ObservableObject
         set => SetProperty(ref _isSelected, value);
     }
 
-    public void SetItem(string id, int count, ImageSource? icon)
+    public void SetItem(string id, int count, ImageSource? icon, string description = "")
     {
         _itemId = id;
         _count = count;
         _icon = icon;
+        _description = description ?? "";
         NotifyAll();
     }
 
@@ -82,6 +87,7 @@ public sealed class InventorySlotViewModel : ObservableObject
         _itemId = "";
         _count = 0;
         _icon = null;
+        _description = "";
         NotifyAll();
     }
 
@@ -94,6 +100,8 @@ public sealed class InventorySlotViewModel : ObservableObject
         OnPropertyChanged(nameof(Icon));
         OnPropertyChanged(nameof(HasIcon));
         OnPropertyChanged(nameof(ShowLetter));
+        OnPropertyChanged(nameof(Description));
+        OnPropertyChanged(nameof(HasDescription));
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(IconLetter));
         OnPropertyChanged(nameof(Tooltip));
@@ -109,6 +117,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     private readonly ItemIconService _itemIcons;
     private readonly ItemCatalogService _catalog;
     private readonly IDialogService _dialogs;
+    private readonly SettingsService _settingsService;
 
     private PlayerRecord? _selectedPlayer;
     private string _searchText = "";
@@ -118,6 +127,8 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     private int _totalCount;
     private int _bannedCount;
     private string _selectedBanInfo = "";
+    private bool _selectedAdminSendBlocked;
+    private bool _suppressAdminSendBlock;
 
     private bool _selectedIsOnline;
     private bool _selectedIsBanned;
@@ -148,6 +159,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     private ItemPickerEntry? _selectedPickerItem;
     private string _itemPickerHint = "";
     private bool _suppressPickerSelection;
+    private readonly DispatcherTimer _pickerDebounce;
+    private CancellationTokenSource? _pickerCts;
+    private int _pickerVersion;
 
     public ObservableCollection<ItemPickerEntry> ItemPickerResults { get; } = new();
     public string ItemSearchText
@@ -155,7 +169,10 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         get => _itemSearchText;
         set
         {
-            if (SetProperty(ref _itemSearchText, value)) RefreshItemPicker();
+            if (!SetProperty(ref _itemSearchText, value)) return;
+            // Не ищем на каждую букву: ждём паузу 280 мс, затем ищем в фоне и догружаем список порциями.
+            _pickerDebounce.Stop();
+            _pickerDebounce.Start();
         }
     }
     public string ItemPickerHint { get => _itemPickerHint; private set => SetProperty(ref _itemPickerHint, value); }
@@ -240,6 +257,21 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     public bool SelectedIsBanned { get => _selectedIsBanned; private set { if (SetProperty(ref _selectedIsBanned, value)) { OnPropertyChanged(nameof(BanButtonText)); OnPropertyChanged(nameof(SelectedStatusText)); } } }
     public string SelectedBanInfo { get => _selectedBanInfo; private set { if (SetProperty(ref _selectedBanInfo, value)) OnPropertyChanged(nameof(HasSelectedBanInfo)); } }
     public bool HasSelectedBanInfo => !string.IsNullOrWhiteSpace(SelectedBanInfo);
+
+    public bool SelectedAdminSendBlocked
+    {
+        get => _selectedAdminSendBlocked;
+        set
+        {
+            if (!SetProperty(ref _selectedAdminSendBlocked, value)) return;
+            if (_suppressAdminSendBlock || SelectedPlayer == null) return;
+            AdminCommandScript.SetBlocked(_settingsService.Settings.Server.ServerDirectory, SelectedPlayer.Name, value);
+            _main.Notify(value
+                ? $"Игроку {SelectedPlayer.Name} запрещено писать через /admin send."
+                : $"Игроку {SelectedPlayer.Name} снова разрешено писать через /admin send.", SnackbarKind.Info);
+            Refresh();
+        }
+    }
     public bool SelectedIsOp { get => _selectedIsOp; private set { if (SetProperty(ref _selectedIsOp, value)) OnPropertyChanged(nameof(OpButtonText)); } }
     public bool SelectedIsWhitelisted { get => _selectedIsWhitelisted; private set { if (SetProperty(ref _selectedIsWhitelisted, value)) OnPropertyChanged(nameof(WhitelistButtonText)); } }
     public bool SelectedHasData { get => _selectedHasData; private set { if (SetProperty(ref _selectedHasData, value)) RefreshCommands(); } }
@@ -299,8 +331,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     public RelayCommand ClearSlotCommand { get; }
     public RelayCommand AddToFreeSlotCommand { get; }
     public RelayCommand<PlayerRecord> UnbanPlayerCommand { get; }
+    public AsyncRelayCommand DeletePlayerCommand { get; }
 
-    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, BanService bans, ItemIconService itemIcons, ItemCatalogService catalog, IDialogService dialogs)
+    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, BanService bans, ItemIconService itemIcons, ItemCatalogService catalog, IDialogService dialogs, SettingsService settingsService)
     {
         _main = main;
         _server = server;
@@ -309,6 +342,13 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         _itemIcons = itemIcons;
         _catalog = catalog;
         _dialogs = dialogs;
+        _settingsService = settingsService;
+        _pickerDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+        _pickerDebounce.Tick += async (_, _) =>
+        {
+            _pickerDebounce.Stop();
+            await RunItemSearchAsync();
+        };
 
         BuildEmptyGrid();
 
@@ -316,6 +356,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         KickCommand = new AsyncRelayCommand(KickAsync, () => SelectedIsOnline && CanRunCommands);
         BanToggleCommand = new AsyncRelayCommand(BanToggleAsync, () => SelectedPlayer != null);
         UnbanPlayerCommand = new RelayCommand<PlayerRecord>(p => { if (p != null) _ = UnbanAsync(p); });
+        DeletePlayerCommand = new AsyncRelayCommand(DeleteSelectedPlayerAsync, () => SelectedPlayer != null);
         OpToggleCommand = new AsyncRelayCommand(OpToggleAsync, () => SelectedPlayer != null && CanRunCommands);
         WhitelistToggleCommand = new AsyncRelayCommand(WhitelistToggleAsync, () => SelectedPlayer != null && CanRunCommands);
         ApplyGameModeCommand = new AsyncRelayCommand(ApplyGameModeAsync, () => SelectedPlayer != null && CanRunCommands);
@@ -404,12 +445,18 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             SelectedXpLevelText = "";
             SelectedHealthText = "";
             SelectedFoodText = "";
+            _suppressAdminSendBlock = true;
+            SelectedAdminSendBlocked = false;
+            _suppressAdminSendBlock = false;
             return;
         }
 
         SelectedIsOnline = p.IsOnline;
         SelectedIsBanned = p.IsBanned;
         SelectedBanInfo = p.IsBanned ? p.BanInfoText : "";
+        _suppressAdminSendBlock = true;
+        SelectedAdminSendBlocked = p.AdminSendBlocked;
+        _suppressAdminSendBlock = false;
         SelectedIsOp = p.IsOp;
         SelectedIsWhitelisted = p.IsWhitelisted;
         SelectedHasData = p.HasData;
@@ -434,6 +481,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         WhitelistToggleCommand.RaiseCanExecuteChanged();
         ApplyGameModeCommand.RaiseCanExecuteChanged();
         OpenInventoryCommand.RaiseCanExecuteChanged();
+        DeletePlayerCommand.RaiseCanExecuteChanged();
     }
 
     private void RefreshInventoryCommands()
@@ -491,6 +539,33 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             BanResult result = await _bans.BanAsync(name, request.Reason, request.Duration);
             _main.Notify(result.Message, result.Success ? SnackbarKind.Success : SnackbarKind.Error);
             Refresh();
+        }
+    }
+
+    private async Task DeleteSelectedPlayerAsync()
+    {
+        if (SelectedPlayer == null) return;
+        string name = SelectedPlayer.Name;
+        string uuid = SelectedPlayer.Uuid;
+        if (_server.Status is ServerStatus.Running or ServerStatus.Starting or ServerStatus.Stopping)
+        {
+            await _dialogs.AlertAsync("Остановите сервер", "Полностью удалить игрока можно только при остановленном сервере — иначе сервер может перезаписать файлы при сохранении. Остановите сервер и повторите.");
+            return;
+        }
+        bool ok = _dialogs.ConfirmDeletePlayer(name);
+        if (!ok) return;
+        try
+        {
+            IReadOnlyList<string> deleted = _players.DeletePlayer(uuid, name);
+            _bans.RemoveTimedFor(name);
+            _main.Notify($"Игрок {name} полностью удалён с сервера (удалено файлов и записей: {deleted.Count}).", SnackbarKind.Success);
+            _selectedPlayer = null;
+            SelectedPlayer = null;
+            Refresh();
+        }
+        catch (Exception ex)
+        {
+            await _dialogs.AlertAsync("Не удалось удалить игрока", ex.Message);
         }
     }
 
@@ -590,7 +665,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         if (SelectedSlot == null) return;
         if (!TryValidateEditor(out string id, out int count)) return;
         ImageSource? icon = _itemIcons.GetIcon(id);
-        SelectedSlot.SetItem(id, count, icon);
+        SelectedSlot.SetItem(id, count, icon, _catalog.GetDescription(id));
         RefreshInventoryCommands();
         InventoryStatusText = icon != null
             ? $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}): {SelectedSlot.DisplayName} ×{count}. Иконка взята из ресурсов сборки."
@@ -615,7 +690,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             return;
         }
         ImageSource? icon = _itemIcons.GetIcon(id);
-        free.SetItem(id, count, icon);
+        free.SetItem(id, count, icon, _catalog.GetDescription(id));
         SelectSlot(free);
         InventoryStatusText = $"Предмет {free.DisplayName} ×{count} добавлен в слот {free.Slot} ({free.SlotLabel}).";
     }
@@ -659,7 +734,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
                     slot = new InventorySlotViewModel { Slot = item.Slot, ShortLabel = $"Слот {item.Slot}" };
                     ExtraSlots.Add(slot);
                 }
-                slot.SetItem(item.Id, item.Count, _itemIcons.GetIcon(item.Id));
+                string description = ExtractItemDescription(item);
+                if (description.Length == 0) description = _catalog.GetDescription(item.Id);
+                slot.SetItem(item.Id, item.Count, _itemIcons.GetIcon(item.Id), description);
             }
             OnPropertyChanged(nameof(HasExtraSlots));
 
@@ -669,11 +746,11 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             InventoryFoodText = data.FoodLevel.ToString();
             EditItemId = "";
             EditItemCount = "1";
-            _suppressPickerSelection = true;
-            ItemSearchText = "";
-            RefreshItemPicker();
-            _suppressPickerSelection = false;
-            InventoryStatusText = $"Предметов: {data.Items.Count}. Нажмите на слот, чтобы изменить или удалить предмет, либо найдите предмет в поиске ниже и добавьте его в пустой слот. Иконки и названия берутся из ресурсов сборки.";
+            _pickerDebounce.Stop();
+            _itemSearchText = "";
+            OnPropertyChanged(nameof(ItemSearchText));
+            await RunItemSearchAsync();
+            InventoryStatusText = $"Предметов: {data.Items.Count}. Нажмите на слот, чтобы изменить или удалить предмет (ПКМ — быстрые действия), либо найдите предмет в поиске и добавьте его в пустой слот. Иконки и названия берутся из ресурсов сборки.";
             IsInventoryOpen = true;
         }
         catch (Exception ex)
@@ -682,26 +759,129 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void RefreshItemPicker()
+    private async Task RunItemSearchAsync()
     {
-        IReadOnlyList<ItemCatalogEntry> found = _catalog.Search(ItemSearchText, 60);
+        _pickerCts?.Cancel();
+        _pickerCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _pickerCts = cts;
+        int version = ++_pickerVersion;
+        string query = ItemSearchText ?? "";
+        ItemPickerHint = "Загрузка предметов…";
+
+        IReadOnlyList<ItemPickerEntry> loaded;
+        try
+        {
+            loaded = await Task.Run(() =>
+            {
+                IReadOnlyList<ItemCatalogEntry> found = _catalog.Search(query, 60);
+                var list = new List<ItemPickerEntry>(found.Count);
+                foreach (ItemCatalogEntry entry in found)
+                {
+                    if (cts.IsCancellationRequested) break;
+                    list.Add(new ItemPickerEntry { Id = entry.Id, Name = entry.Name, Icon = _itemIcons.GetIcon(entry.Id) });
+                }
+                return list;
+            }, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (version != _pickerVersion || cts.IsCancellationRequested) return;
+
         _suppressPickerSelection = true;
         ItemPickerResults.Clear();
-        foreach (ItemCatalogEntry entry in found)
-        {
-            ItemPickerResults.Add(new ItemPickerEntry { Id = entry.Id, Name = entry.Name, Icon = _itemIcons.GetIcon(entry.Id) });
-        }
         SelectedPickerItem = null;
+        const int batchSize = 15;
+        for (int i = 0; i < loaded.Count; i += batchSize)
+        {
+            if (version != _pickerVersion || cts.IsCancellationRequested)
+            {
+                _suppressPickerSelection = false;
+                return;
+            }
+            for (int j = i; j < Math.Min(i + batchSize, loaded.Count); j++) ItemPickerResults.Add(loaded[j]);
+            await Task.Delay(12);
+        }
         _suppressPickerSelection = false;
-        ItemPickerHint = string.IsNullOrWhiteSpace(ItemSearchText)
-            ? $"Показаны первые {found.Count} из {_catalog.TotalCount} предметов — введите название или ID для поиска"
-            : $"Найдено: {found.Count}{(found.Count >= 60 ? "+" : "")}. Нажмите на предмет, чтобы подставить его ID.";
+        ItemPickerHint = string.IsNullOrWhiteSpace(query)
+            ? $"Показаны первые {loaded.Count} из {_catalog.TotalCount} предметов — введите название или ID для поиска"
+            : $"Найдено: {loaded.Count}{(loaded.Count >= 60 ? "+" : "")}. Нажмите на предмет, чтобы подставить его ID.";
     }
+
+    public void SelectSlotForEdit(InventorySlotViewModel slot) => SelectSlot(slot);
+
+    public void ClearSlotItem(InventorySlotViewModel slot)
+    {
+        if (!slot.HasItem) return;
+        slot.Clear();
+        RefreshInventoryCommands();
+        InventoryStatusText = $"Предмет удалён из слота {slot.Slot} ({slot.SlotLabel}). Не забудьте сохранить инвентарь.";
+    }
+
+    public void CopyItemId(InventorySlotViewModel slot)
+    {
+        if (!slot.HasItem) return;
+        try
+        {
+            Clipboard.SetText(slot.ItemId);
+            InventoryStatusText = $"ID предмета скопирован: {slot.ItemId}";
+        }
+        catch { /* ignore */ }
+    }
+
+    public static string ExtractItemDescription(InventoryItem item)
+    {
+        try
+        {
+            if (item.Tag is NbtCompound tag && tag.Get("display") is NbtCompound display)
+            {
+                NbtList? lore = display.GetList("Lore");
+                if (lore != null)
+                {
+                    var lines = new List<string>();
+                    foreach (NbtTag line in lore.Items)
+                    {
+                        if (line is not NbtString s || string.IsNullOrWhiteSpace(s.Value)) continue;
+                        string text = ExtractJsonText(s.Value);
+                        if (text.Length > 0) lines.Add(text);
+                    }
+                    if (lines.Count > 0)
+                    {
+                        string joined = string.Join("\n", lines);
+                        return joined.Length > 500 ? joined[..500] + "…" : joined;
+                    }
+                }
+            }
+        }
+        catch { /* ignore */ }
+        return "";
+    }
+
+    private static string ExtractJsonText(string raw)
+    {
+        string value = raw.Trim();
+        if (value.Length == 0) return "";
+        if (!value.StartsWith('{') && !value.StartsWith('[')) return value.Trim('"');
+        var parts = new List<string>();
+        foreach (Match m in TextComponentRegex().Matches(value))
+        {
+            string text = m.Groups[1].Value.Replace("\\\"", "\"").Replace("\\\\", "\\").Replace("\\n", "\n");
+            parts.Add(text);
+        }
+        return parts.Count > 0 ? string.Join("", parts) : "";
+    }
+
+    [GeneratedRegex(@"""text""\s*:\s*""((?:[^""\\]|\\.)*)""")]
+    private static partial Regex TextComponentRegex();
 
     private void CloseInventory()
     {
         IsInventoryOpen = false;
         SelectedSlot = null;
+        _pickerDebounce.Stop();
+        _pickerCts?.Cancel();
     }
 
     private async Task SaveInventoryAsync()
@@ -775,6 +955,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _pickerDebounce.Stop();
+        _pickerCts?.Cancel();
+        _pickerCts?.Dispose();
         _server.StatusChanged -= OnServerChanged;
         _server.PlayerJoined -= OnPlayerChanged;
         _server.PlayerLeft -= OnPlayerChanged;

@@ -6,6 +6,11 @@ using CraftHost.Services;
 
 namespace CraftHost.ViewModels;
 
+public sealed record ColorOption(string Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
@@ -19,6 +24,31 @@ public sealed class SettingsViewModel : ObservableObject
 
     private bool _loading;
     private string _serverDirectory = "";
+    private ColorOption _selectedPrefixColor = new("gold", "Золотой");
+    private ColorOption _selectedTextColor = new("yellow", "Жёлтый");
+
+    public IReadOnlyList<ColorOption> ServerMessageColors { get; } =
+    [
+        new("gold", "Золотой"),
+        new("yellow", "Жёлтый"),
+        new("aqua", "Бирюзовый"),
+        new("green", "Зелёный"),
+        new("red", "Красный"),
+        new("light_purple", "Розовый"),
+        new("white", "Белый"),
+        new("gray", "Серый"),
+        new("dark_aqua", "Тёмно-бирюзовый"),
+        new("dark_green", "Тёмно-зелёный"),
+        new("dark_blue", "Тёмно-синий"),
+        new("dark_purple", "Тёмно-фиолетовый"),
+        new("dark_red", "Тёмно-красный"),
+        new("dark_gray", "Тёмно-серый"),
+        new("blue", "Синий"),
+        new("black", "Чёрный")
+    ];
+
+    public ColorOption SelectedPrefixColor { get => _selectedPrefixColor; set => SetProperty(ref _selectedPrefixColor, value); }
+    public ColorOption SelectedTextColor { get => _selectedTextColor; set => SetProperty(ref _selectedTextColor, value); }
     private CoreTypeOption? _selectedCoreType;
     private string _minecraftVersion = "";
     private string _jarPath = "";
@@ -330,6 +360,9 @@ public sealed class SettingsViewModel : ObservableObject
             LevelName = s.LevelName;
             ServerDisplayName = s.ServerDisplayName;
             Motd = s.Motd;
+            AppPreferences prefs = _settingsService.Settings.Preferences;
+            SelectedPrefixColor = ServerMessageColors.FirstOrDefault(c => c.Value.Equals(prefs.ServerMessagePrefixColor, StringComparison.OrdinalIgnoreCase)) ?? ServerMessageColors[0];
+            SelectedTextColor = ServerMessageColors.FirstOrDefault(c => c.Value.Equals(prefs.ServerMessageTextColor, StringComparison.OrdinalIgnoreCase)) ?? ServerMessageColors[1];
             MaxPlayersText = s.MaxPlayers.ToString();
             Difficulty = DifficultyOptions.Contains(s.Difficulty) ? s.Difficulty : "normal";
             Gamemode = GamemodeOptions.Contains(s.Gamemode) ? s.Gamemode : "survival";
@@ -714,6 +747,8 @@ public sealed class SettingsViewModel : ObservableObject
 
         _settingsService.Settings.Preferences.MinimizeToTrayOnClose = MinimizeToTray;
         _settingsService.Settings.Preferences.RunAtStartup = RunAtStartup;
+        _settingsService.Settings.Preferences.ServerMessagePrefixColor = SelectedPrefixColor.Value;
+        _settingsService.Settings.Preferences.ServerMessageTextColor = SelectedTextColor.Value;
         return true;
     }
 

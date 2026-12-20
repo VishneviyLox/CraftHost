@@ -182,6 +182,17 @@ public sealed partial class BanService : IDisposable
         return new BanResult(true, removed || serverRunning ? $"Игрок {name} разбанен." : $"Игрок {name} не найден в списке забаненных.");
     }
 
+    /// <summary>Убирает временный бан игрока из crafthost/timed-bans.json (при полном удалении игрока).</summary>
+    public void RemoveTimedFor(string name)
+    {
+        lock (_sync)
+        {
+            List<TimedBan> timed = ReadTimed(TimedBansPath);
+            if (timed.RemoveAll(t => string.Equals(t.Name, name, StringComparison.OrdinalIgnoreCase)) > 0)
+                WriteTimed(TimedBansPath, timed);
+        }
+    }
+
     /// <summary>Снимает истёкшие временные баны (pardon на сервере или правка файла при остановленном сервере).</summary>
     public async Task ProcessExpiredAsync()
     {

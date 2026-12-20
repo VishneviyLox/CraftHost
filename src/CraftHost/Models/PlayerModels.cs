@@ -12,6 +12,7 @@ public sealed class PlayerRecord
     public string BanExpiresText { get; init; } = "";
     public bool IsOp { get; init; }
     public bool IsWhitelisted { get; init; }
+    public bool AdminSendBlocked { get; init; }
     public bool HasData { get; init; }
     public DateTime? LastSeen { get; init; }
     public int InventoryCount { get; init; }
@@ -42,6 +43,7 @@ public sealed class PlayerRecord
             if (IsOp) flags.Add("OP");
             if (IsWhitelisted) flags.Add("Whitelist");
             if (IsBanned) flags.Add("Бан");
+            if (AdminSendBlocked) flags.Add("Без /admin send");
             return flags.Count > 0 ? string.Join(" · ", flags) : "Обычный игрок";
         }
     }

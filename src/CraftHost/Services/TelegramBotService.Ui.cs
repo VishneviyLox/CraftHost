@@ -10,8 +10,16 @@ public sealed partial class TelegramBotService
         ["list"] = "list",
         ["save"] = "save-all",
         ["wl"] = "whitelist reload",
+        ["wlreload"] = "whitelist reload",
+        ["wllist"] = "whitelist list",
+        ["wlon"] = "whitelist on",
+        ["wloff"] = "whitelist off",
         ["weather"] = "weather clear",
+        ["rain"] = "weather rain",
+        ["thunder"] = "weather thunder",
         ["day"] = "time set day",
+        ["noon"] = "time set noon",
+        ["night"] = "time set night",
         ["seed"] = "seed",
         ["tps"] = "forge tps"
     };
@@ -57,6 +65,37 @@ public sealed partial class TelegramBotService
 
             case "sch":
                 await HandleScheduleCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
+                break;
+
+            case "say":
+                _pendingInputs[chatId] = new PendingInput { Kind = "say" };
+                await EditOrSendAsync(token, chatId, messageId,
+                    "📣 <b>Сообщение в игру</b>\n\nОтправьте текст сообщения следующим сообщением — он уйдёт в чат Minecraft от имени сервера цветным <b>[Server]</b> (цвета настраиваются в CraftHost → Настройки).",
+                    new object[][] { [Button("❌ Отмена", "input:cancel")] }, ct).ConfigureAwait(false);
+                break;
+
+            case "input" when parts.Length > 1 && parts[1] == "cancel":
+                _pendingInputs.TryRemove(chatId, out _);
+                _scheduleDrafts.TryRemove(chatId, out _);
+                await EditOrSendAsync(token, chatId, messageId, "❌ Действие отменено.", BackKeyboard(), ct).ConfigureAwait(false);
+                break;
+
+            case "wl":
+                if (parts.Length > 1 && (parts[1] == "add" || parts[1] == "rem"))
+                {
+                    _pendingInputs[chatId] = new PendingInput { Kind = parts[1] == "add" ? "wladd" : "wlrem" };
+                    await EditOrSendAsync(token, chatId, messageId,
+                        parts[1] == "add"
+                            ? "➕ <b>Добавить в whitelist</b>\n\nОтправьте ник игрока следующим сообщением."
+                            : "➖ <b>Убрать из whitelist</b>\n\nОтправьте ник игрока следующим сообщением.",
+                        new object[][] { [Button("❌ Отмена", "input:cancel")] }, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await EditOrSendAsync(token, chatId, messageId,
+                        "📋 <b>Whitelist</b>\n\nВыберите действие кнопкой — для добавления или удаления ника бот попросит ввести его следующим сообщением.",
+                        WhitelistKeyboard(), ct).ConfigureAwait(false);
+                }
                 break;
 
             case "menu":
@@ -151,7 +190,17 @@ public sealed partial class TelegramBotService
                 break;
 
             case "cmd":
-                await RunQuickCommandAsync(token, chatId, messageId, parts.Length > 1 ? parts[1] : "", ct).ConfigureAwait(false);
+                if (parts.Length > 1 && parts[1] == "custom")
+                {
+                    _pendingInputs[chatId] = new PendingInput { Kind = "cmd" };
+                    await EditOrSendAsync(token, chatId, messageId,
+                        "⌨️ <b>Произвольная команда</b>\n\nОтправьте команду следующим сообщением (без ведущего слэша или со слэшем — например, <code>list</code> или <code>weather clear</code>). Команда <code>stop</code> запрещена.",
+                        new object[][] { [Button("❌ Отмена", "input:cancel")] }, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await RunQuickCommandAsync(token, chatId, messageId, parts.Length > 1 ? parts[1] : "", ct).ConfigureAwait(false);
+                }
                 break;
 
             case "addresses":
@@ -442,6 +491,7 @@ public sealed partial class TelegramBotService
             [Button("🌿 Выживание", $"pl:a:gm0:{name}"), Button("🎨 Креатив", $"pl:a:gm1:{name}")],
             [Button("🧭 Приключение", $"pl:a:gm2:{name}"), Button("👻 Наблюдатель", $"pl:a:gm3:{name}")],
             [Button("⏱ Бан на 1 день", $"pl:a:ban1d:{name}"), Button("⏱ Бан на 7 дней", $"pl:a:ban7d:{name}")],
+            [Button("✅ В whitelist", $"pl:a:wladd:{name}"), Button("❌ Из whitelist", $"pl:a:wlrem:{name}")],
             [Button("✍️ Написать игроку", $"pl:m:{name}")],
             [Button("🚫 Забаненные", "bans"), Button("👥 К игрокам", "pl"), Button("◀️ В меню", "menu")]
         ];
@@ -484,6 +534,8 @@ public sealed partial class TelegramBotService
             "pardon" => $"pardon {name}",
             "op" => $"op {name}",
             "deop" => $"deop {name}",
+            "wladd" => $"whitelist add {name}",
+            "wlrem" => $"whitelist remove {name}",
             "gm0" => $"gamemode survival {name}",
             "gm1" => $"gamemode creative {name}",
             "gm2" => $"gamemode adventure {name}",
@@ -1319,7 +1371,8 @@ public sealed partial class TelegramBotService
         [Button("▶️ Запустить", "start"), Button("⏹ Остановить", "stop"), Button("🔄 Перезапустить", "restart")],
         [Button("💾 Бэкапы", "backups"), Button("📜 Логи", "logs"), Button("🎮 Консоль", "console")],
         [Button("⚔️ Управление игроками", "pl"), Button("🚫 Забаненные", "bans"), Button("📢 Уведомление", "notify")],
-        [Button("🗓 Планировщик", "sch"), Button("🌐 Адреса", "addresses"), Button("⚙️ Настройки", "settings")],
+        [Button("📣 Написать в игру", "say"), Button("📋 Whitelist", "wl"), Button("🗓 Планировщик", "sch")],
+        [Button("🌐 Адреса", "addresses"), Button("⚙️ Настройки", "settings")],
         [Button("ℹ️ О сервере", "info"), Button("❓ Помощь", "help")]
     ];
 
@@ -1389,10 +1442,67 @@ public sealed partial class TelegramBotService
     private static object[][] ConsoleKeyboard() =>
     [
         [Button("📋 Список игроков", "cmd:list"), Button("💾 Сохранить мир", "cmd:save")],
-        [Button("✅ Перечитать whitelist", "cmd:wl"), Button("☀️ Ясная погода", "cmd:weather")],
-        [Button("🕒 День", "cmd:day"), Button("🌱 Seed", "cmd:seed"), Button("⏱ TPS", "cmd:tps")],
-        [Button("🔄 Обновить", "console"), Button("◀️ В меню", "menu")]
+        [Button("☀️ Ясно", "cmd:weather"), Button("🌧 Дождь", "cmd:rain"), Button("⛈ Гроза", "cmd:thunder")],
+        [Button("🕒 День", "cmd:day"), Button("🌙 Ночь", "cmd:night"), Button("⏱ TPS", "cmd:tps")],
+        [Button("🌱 Seed", "cmd:seed"), Button("⌨️ Своя команда", "cmd:custom")],
+        [Button("📋 Whitelist", "wl"), Button("🔄 Обновить", "console"), Button("◀️ В меню", "menu")]
     ];
+
+    private static object[][] WhitelistKeyboard() =>
+    [
+        [Button("➕ Добавить игрока", "wl:add"), Button("➖ Убрать игрока", "wl:rem")],
+        [Button("📋 Список", "cmd:wllist"), Button("🔄 Перечитать", "cmd:wlreload")],
+        [Button("🟢 Включить", "cmd:wlon"), Button("🔴 Выключить", "cmd:wloff")],
+        [Button("◀️ В меню", "menu")]
+    ];
+
+    private async Task HandlePendingInputAsync(string token, long chatId, string kind, string text, CancellationToken ct)
+    {
+        string clean = text.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        if (clean.Length == 0)
+        {
+            await SendMessageAsync(token, chatId, "⚠️ Пустой ввод — действие отменено.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+        switch (kind)
+        {
+            case "say":
+            {
+                if (_server.Status != ServerStatus.Running)
+                {
+                    await SendMessageAsync(token, chatId, "⚪ Сервер не запущен — сообщение отправить нельзя.", BackKeyboard(), ct).ConfigureAwait(false);
+                    return;
+                }
+                if (clean.Length > 250) clean = clean[..250];
+                try
+                {
+                    await _server.SendCommandAsync("say " + clean).ConfigureAwait(false);
+                    await SendMessageAsync(token, chatId, "✅ Сообщение отправлено в чат сервера.", BackKeyboard(), ct).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    await SendMessageAsync(token, chatId, "❌ " + Html(ex.Message), BackKeyboard(), ct).ConfigureAwait(false);
+                }
+                return;
+            }
+            case "cmd":
+                if (clean.StartsWith('/')) clean = clean[1..];
+                await HandleConsoleCommandAsync(token, chatId, clean, ct).ConfigureAwait(false);
+                return;
+            case "wladd":
+            case "wlrem":
+            {
+                if (!IsValidPlayerName(clean))
+                {
+                    await SendMessageAsync(token, chatId, "⚠️ Некорректный ник игрока. Попробуйте снова через меню Whitelist.", BackKeyboard(), ct).ConfigureAwait(false);
+                    return;
+                }
+                string command = $"whitelist {(kind == "wladd" ? "add" : "remove")} {clean}";
+                await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
+                return;
+            }
+        }
+    }
 
     private object[][] SettingsKeyboard() =>
     [

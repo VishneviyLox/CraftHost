@@ -98,6 +98,7 @@ public sealed partial class PlayerService
         HashSet<string> wlUuids = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> wlNames = new(StringComparer.OrdinalIgnoreCase);
         ReadNameUuidList(Path.Combine(serverDir, "whitelist.json"), wlUuids, wlNames);
+        HashSet<string> adminSendBlocked = new(AdminCommandScript.GetBlocked(serverDir), StringComparer.OrdinalIgnoreCase);
 
         var result = new List<PlayerRecord>();
         foreach (PlayerRecordBuilder b in entries.Values)
@@ -118,6 +119,7 @@ public sealed partial class PlayerService
                 BanExpiresText = ban?.ExpiresText ?? "",
                 IsOp = isOp,
                 IsWhitelisted = isWhitelisted,
+                AdminSendBlocked = adminSendBlocked.Contains(b.Name),
                 HasData = b.HasData,
                 LastSeen = b.LastSeen,
                 InventoryCount = b.InventoryCount,
@@ -134,6 +136,85 @@ public sealed partial class PlayerService
             .ThenByDescending(p => p.LastSeen ?? DateTime.MinValue)
             .ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    /// <summary>Полностью удаляет игрока с сервера: playerdata, достижения, статистику, квесты/команды и записи в списках сервера.</summary>
+    public IReadOnlyList<string> DeletePlayer(string uuid, string name)
+    {
+        string serverDir = _settingsService.Settings.Server.ServerDirectory;
+        if (string.IsNullOrWhiteSpace(serverDir)) throw new InvalidOperationException("Папка сервера не задана.");
+        if (string.IsNullOrWhiteSpace(uuid) || !Guid.TryParse(uuid, out Guid g)) throw new InvalidOperationException("Некорректный UUID игрока.");
+        uuid = g.ToString("D");
+        string world = Path.Combine(serverDir, "world");
+        var deleted = new List<string>();
+
+        void DeleteFile(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return;
+                File.Delete(path);
+                deleted.Add(path);
+            }
+            catch { /* занятый файл пропускаем */ }
+        }
+
+        void DeleteByPrefix(string dir, string prefix)
+        {
+            if (!Directory.Exists(dir)) return;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir, prefix + "*", SearchOption.TopDirectoryOnly).ToList())
+                    DeleteFile(file);
+            }
+            catch { /* ignore */ }
+        }
+
+        DeleteByPrefix(Path.Combine(world, "playerdata"), uuid);
+        DeleteFile(Path.Combine(world, "advancements", uuid + ".json"));
+        DeleteFile(Path.Combine(world, "stats", uuid + ".json"));
+        DeleteFile(Path.Combine(world, "ftbquests", uuid + ".snbt"));
+        DeleteFile(Path.Combine(world, "ftbteams", "player", uuid + ".snbt"));
+        DeleteFile(Path.Combine(world, "ftbchunks", uuid + ".snbt"));
+        DeleteFile(Path.Combine(world, "ftbessentials", "playerdata", uuid + ".snbt"));
+
+        RemoveFromJsonList(Path.Combine(serverDir, "ops.json"), uuid, name, deleted);
+        RemoveFromJsonList(Path.Combine(serverDir, "whitelist.json"), uuid, name, deleted);
+        RemoveFromJsonList(Path.Combine(serverDir, "banned-players.json"), uuid, name, deleted);
+        RemoveFromJsonList(Path.Combine(serverDir, "usercache.json"), uuid, name, deleted);
+        AdminCommandScript.SetBlocked(serverDir, name, false);
+        return deleted;
+    }
+
+    private static void RemoveFromJsonList(string path, string uuid, string name, List<string> deleted)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            string text = File.ReadAllText(path);
+            using JsonDocument doc = JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array) return;
+            var kept = new List<string>();
+            bool changed = false;
+            foreach (JsonElement item in doc.RootElement.EnumerateArray())
+            {
+                bool match = false;
+                if (item.ValueKind == JsonValueKind.Object)
+                {
+                    string u = item.TryGetProperty("uuid", out JsonElement ue) && ue.ValueKind == JsonValueKind.String ? ue.GetString() ?? "" : "";
+                    string n = item.TryGetProperty("name", out JsonElement ne) && ne.ValueKind == JsonValueKind.String ? ne.GetString() ?? "" : "";
+                    match = (Guid.TryParse(u, out Guid ug) && ug.ToString("D").Equals(uuid, StringComparison.OrdinalIgnoreCase)) ||
+                            (!string.IsNullOrWhiteSpace(name) && n.Equals(name, StringComparison.OrdinalIgnoreCase));
+                }
+                if (match) { changed = true; continue; }
+                kept.Add(item.GetRawText());
+            }
+            if (!changed) return;
+            string json = "[" + Environment.NewLine + string.Join("," + Environment.NewLine, kept) + Environment.NewLine + "]" + Environment.NewLine;
+            File.WriteAllText(path, json, new System.Text.UTF8Encoding(false));
+            deleted.Add(path);
+        }
+        catch { /* ignore */ }
     }
 
     public PlayerInventoryData LoadInventory(string uuid)

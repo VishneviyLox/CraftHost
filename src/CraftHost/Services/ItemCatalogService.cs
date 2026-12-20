@@ -5,7 +5,7 @@ using CraftHost.Models;
 
 namespace CraftHost.Services;
 
-public sealed record ItemCatalogEntry(string Id, string Name, string SearchText);
+public sealed record ItemCatalogEntry(string Id, string Name, string SearchText, string Description = "");
 
 /// <summary>
 /// Каталог предметов сборки: ID из моделей предметов и lang-файлов, русские названия из ru_ru.json
@@ -36,6 +36,19 @@ public sealed class ItemCatalogService
             _entries = built;
             _key = serverDir;
         }
+    }
+
+    public string GetDescription(string? itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return "";
+        EnsureBuilt();
+        string id = itemId.Trim().ToLowerInvariant();
+        List<ItemCatalogEntry> all;
+        lock (_sync)
+        {
+            all = _entries ?? new List<ItemCatalogEntry>();
+        }
+        return all.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.OrdinalIgnoreCase))?.Description ?? "";
     }
 
     public int TotalCount
@@ -123,7 +136,8 @@ public sealed class ItemCatalogService
             string ns = id[..colon];
             string path = id[(colon + 1)..];
             string name = ResolveName(ns, path, b.Ru, b.En);
-            entries.Add(new ItemCatalogEntry(id, name, (name + " " + id).ToLowerInvariant()));
+            string description = ResolveDescription(ns, path, b.Ru, b.En);
+            entries.Add(new ItemCatalogEntry(id, name, (name + " " + id).ToLowerInvariant(), description));
         }
         entries.Sort((x, y) =>
         {
@@ -232,6 +246,29 @@ public sealed class ItemCatalogService
         string last = path[(path.LastIndexOf('/') + 1)..];
         string pretty = last.Replace('_', ' ').Trim();
         return pretty.Length == 0 ? path : char.ToUpperInvariant(pretty[0]) + pretty[1..];
+    }
+
+    private static string ResolveDescription(string ns, string path, Dictionary<string, string> ru, Dictionary<string, string> en)
+    {
+        string dotted = path.Replace('/', '.');
+        string[] keys =
+        [
+            $"item.{ns}.{path}.tooltip", $"item.{ns}.{dotted}.tooltip",
+            $"item.{ns}.{path}.description", $"item.{ns}.{dotted}.description",
+            $"item.{ns}.{path}.desc", $"item.{ns}.{dotted}.desc",
+            $"block.{ns}.{path}.tooltip", $"block.{ns}.{dotted}.tooltip"
+        ];
+        foreach (string key in keys)
+        {
+            string? value = null;
+            if (ru.TryGetValue(key, out string? rv) && !string.IsNullOrWhiteSpace(rv)) value = rv;
+            else if (en.TryGetValue(key, out string? ev) && !string.IsNullOrWhiteSpace(ev)) value = ev;
+            if (value == null) continue;
+            string clean = CleanName(value);
+            if (clean.Length == 0) continue;
+            return clean.Length > 400 ? clean[..400] + "…" : clean;
+        }
+        return "";
     }
 
     private static bool IsGoodName(string? value) =>

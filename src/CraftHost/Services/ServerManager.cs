@@ -163,7 +163,10 @@ public sealed partial class ServerManager : IDisposable
         // Для Minecraft-серверов /say заменяется на цветной tellraw; скриптам и прочим ядрам команда уходит как есть.
         string rewritten = _settingsService.Settings.Server.CoreType == ServerCoreType.Script
             ? command.Trim()
-            : ServerCommandHelper.RewriteForServer(command.Trim());
+            : ServerCommandHelper.RewriteForServer(
+                command.Trim(),
+                _settingsService.Settings.Preferences.ServerMessagePrefixColor,
+                _settingsService.Settings.Preferences.ServerMessageTextColor);
         try
         {
             await stdin.WriteLineAsync(rewritten).ConfigureAwait(false);

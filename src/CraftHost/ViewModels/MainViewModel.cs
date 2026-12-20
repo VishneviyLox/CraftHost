@@ -106,7 +106,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Console = new ConsoleViewModel(_server, Notify);
         Dashboard = new DashboardViewModel(this, services.Monitor, _server, Console, _settingsService, services.Addresses, services.PingService, services.Firewall, _dialogs);
-        Players = new PlayersViewModel(this, _server, services.Players, services.Bans, services.ItemIcons, services.ItemCatalog, _dialogs);
+        Players = new PlayersViewModel(this, _server, services.Players, services.Bans, services.ItemIcons, services.ItemCatalog, _dialogs, _settingsService);
         Map = new MapViewModel(this, _server, services.BlueMap, _settingsService, _dialogs);
         Scheduler = new SchedulerViewModel(this, services.Scheduler, _dialogs);
         Settings = new SettingsViewModel(this, _settingsService, services.PropertiesService, services.JavaLocator, services.CoreDownloadService, _dialogs, services.AutoStart, _appLog);

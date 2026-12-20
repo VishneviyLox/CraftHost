@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 using CraftHost.ViewModels;
 
@@ -9,6 +11,7 @@ namespace CraftHost.Views;
 public partial class PlayersView : UserControl
 {
     private PlayersViewModel? _viewModel;
+    private InventorySlotViewModel? _hoveredSlot;
 
     public PlayersView()
     {
@@ -34,10 +37,87 @@ public partial class PlayersView : UserControl
         {
             AnimateDetail();
         }
-        else if (e.PropertyName == nameof(PlayersViewModel.IsInventoryOpen) && _viewModel?.IsInventoryOpen == true)
+        else if (e.PropertyName == nameof(PlayersViewModel.IsInventoryOpen))
         {
-            AnimateInventory();
+            if (_viewModel?.IsInventoryOpen == true) AnimateInventory();
+            else HideHoverCardImmediately();
         }
+    }
+
+    private InventorySlotViewModel? SlotFromSender(object sender) => (sender as FrameworkElement)?.DataContext as InventorySlotViewModel;
+
+    private void OnSlotMouseEnter(object sender, MouseEventArgs e)
+    {
+        if (_viewModel == null || SlotFromSender(sender) is not { } slot || !slot.HasItem) return;
+        _hoveredSlot = slot;
+        ItemHoverCard.DataContext = slot;
+        Point pos = e.GetPosition(InventoryOverlay);
+        double width = InventoryOverlay.ActualWidth > 0 ? InventoryOverlay.ActualWidth : 1000;
+        double height = InventoryOverlay.ActualHeight > 0 ? InventoryOverlay.ActualHeight : 700;
+        double x = Math.Min(pos.X + 20, Math.Max(8, width - 316));
+        double y = Math.Min(pos.Y + 18, Math.Max(8, height - 170));
+        ItemHoverCard.Margin = new Thickness(x, y, 0, 0);
+        ItemHoverCard.Visibility = Visibility.Visible;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ItemHoverCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)) { EasingFunction = ease });
+        HoverCardTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(8, 0, TimeSpan.FromMilliseconds(190)) { EasingFunction = ease });
+    }
+
+    private void OnSlotMouseLeave(object sender, MouseEventArgs e)
+    {
+        if (_hoveredSlot == null) return;
+        _hoveredSlot = null;
+        var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(120));
+        fade.Completed += (_, _) =>
+        {
+            if (_hoveredSlot == null) ItemHoverCard.Visibility = Visibility.Collapsed;
+        };
+        ItemHoverCard.BeginAnimation(OpacityProperty, fade);
+    }
+
+    private void HideHoverCardImmediately()
+    {
+        _hoveredSlot = null;
+        ItemHoverCard.Visibility = Visibility.Collapsed;
+        ItemHoverCard.BeginAnimation(OpacityProperty, null);
+    }
+
+    private void OnSlotRightClick(object sender, MouseButtonEventArgs e)
+    {
+        if (_viewModel == null || SlotFromSender(sender) is not { } slot) return;
+        e.Handled = true;
+        _viewModel.SelectSlotForEdit(slot);
+
+        var menu = new ContextMenu
+        {
+            Background = TryFindResource("SurfaceBrush") as Brush ?? Brushes.Black,
+            Foreground = TryFindResource("TextBrush") as Brush ?? Brushes.White,
+            BorderBrush = TryFindResource("BorderLightBrush") as Brush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4)
+        };
+
+        MenuItem MakeItem(string header, Action action, bool enabled = true)
+        {
+            var item = new MenuItem { Header = header, IsEnabled = enabled, Foreground = TryFindResource("TextBrush") as Brush ?? Brushes.White };
+            item.Click += (_, _) => action();
+            return item;
+        }
+
+        menu.Items.Add(MakeItem("✏️ Изменить предмет", () => _viewModel.SelectSlotForEdit(slot)));
+        menu.Items.Add(MakeItem("🗑 Удалить предмет", () => _viewModel.ClearSlotItem(slot), slot.HasItem));
+        menu.Items.Add(MakeItem("📋 Копировать ID", () => _viewModel.CopyItemId(slot), slot.HasItem));
+        menu.Items.Add(MakeItem("➕ Добавить такой же в свободный слот", () =>
+        {
+            _viewModel.EditItemId = slot.ItemId;
+            _viewModel.EditItemCount = slot.Count.ToString();
+            if (_viewModel.AddToFreeSlotCommand.CanExecute(null)) _viewModel.AddToFreeSlotCommand.Execute(null);
+        }, slot.HasItem));
+        menu.Items.Add(new Separator());
+        menu.Items.Add(MakeItem("✖ Закрыть меню", () => { }));
+
+        menu.PlacementTarget = sender as UIElement;
+        menu.IsOpen = true;
     }
 
     private void AnimateDetail()

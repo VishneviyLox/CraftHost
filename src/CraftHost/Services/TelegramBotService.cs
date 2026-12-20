@@ -36,6 +36,12 @@ public sealed partial class TelegramBotService : IDisposable
     private SchedulerService? _scheduler;
     private readonly string _apiBase;
     private readonly ConcurrentDictionary<long, ScheduleDraft> _scheduleDrafts = new();
+    private readonly ConcurrentDictionary<long, PendingInput> _pendingInputs = new();
+
+    private sealed class PendingInput
+    {
+        public string Kind { get; init; } = "";
+    }
 
     private sealed class ScheduleDraft
     {
@@ -329,6 +335,17 @@ public sealed partial class TelegramBotService : IDisposable
         // Кнопки постоянной клавиатуры внизу экрана приходят как обычный текст.
         if (!text.StartsWith('/'))
         {
+            if (IsReplyKeyboardButton(text))
+            {
+                _pendingInputs.TryRemove(chatId, out _);
+                _scheduleDrafts.TryRemove(chatId, out _);
+            }
+            // Ожидание текста для кнопочных действий (сообщение в игру, команда консоли, whitelist).
+            if (isAdmin && !IsReplyKeyboardButton(text) && _pendingInputs.TryRemove(chatId, out PendingInput? pendingInput))
+            {
+                await HandlePendingInputAsync(token, chatId, pendingInput.Kind, text, ct).ConfigureAwait(false);
+                return;
+            }
             // Если администратор вводит текст напоминания или своё время для планировщика — обрабатываем его.
             if (isAdmin && !IsReplyKeyboardButton(text) && _scheduleDrafts.TryGetValue(chatId, out ScheduleDraft? scheduleDraft) &&
                 (scheduleDraft.AwaitingText || scheduleDraft.AwaitingTime))
@@ -456,7 +473,9 @@ public sealed partial class TelegramBotService : IDisposable
                 break;
             case "/cancel":
                 _pendingReplies.TryRemove(chatId, out _);
-                await SendMessageAsync(token, chatId, "❌ Ответ игроку отменён.", null, ct).ConfigureAwait(false);
+                _pendingInputs.TryRemove(chatId, out _);
+                _scheduleDrafts.TryRemove(chatId, out _);
+                await SendMessageAsync(token, chatId, "❌ Действие отменено.", null, ct).ConfigureAwait(false);
                 break;
             case "/kick":
                 await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Kick, ct).ConfigureAwait(false);

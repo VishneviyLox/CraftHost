@@ -16,24 +16,37 @@ public static partial class ServerCommandHelper
     [GeneratedRegex(@"^\s*say(?:\s+(.*))?$", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
     private static partial Regex SayRegex();
 
+    /// <summary>Допустимые цвета Minecraft для tellraw.</summary>
+    public static readonly string[] MinecraftColors =
+    [
+        "gold", "yellow", "aqua", "green", "red", "light_purple", "white", "gray",
+        "dark_aqua", "dark_green", "dark_blue", "dark_purple", "dark_red", "dark_gray", "blue", "black"
+    ];
+
+    private static string NormalizeColor(string? color, string fallback)
+    {
+        string value = (color ?? "").Trim().ToLowerInvariant();
+        return MinecraftColors.Contains(value) ? value : fallback;
+    }
+
     /// <summary>Переписывает команду перед отправкой в консоль сервера.</summary>
-    public static string RewriteForServer(string command)
+    public static string RewriteForServer(string command, string prefixColor = "gold", string textColor = "yellow")
     {
         if (string.IsNullOrWhiteSpace(command)) return command;
         Match match = SayRegex().Match(command);
         if (!match.Success) return command;
         string message = match.Groups[1].Success ? match.Groups[1].Value : "";
-        return BuildServerTellraw(message);
+        return BuildServerTellraw(message, prefixColor, textColor);
     }
 
-    /// <summary>tellraw для всех игроков: "[Server]" — золотым жирным, текст — жёлтым.</summary>
-    public static string BuildServerTellraw(string message)
+    /// <summary>tellraw для всех игроков: цветной префикс «[Server]» и цветной текст сообщения.</summary>
+    public static string BuildServerTellraw(string message, string prefixColor = "gold", string textColor = "yellow")
     {
         string clean = CleanMessage(message);
         object[] parts =
         [
-            new { text = ServerPrefix, color = "gold", bold = true },
-            new { text = clean, color = "yellow", bold = false }
+            new { text = ServerPrefix, color = NormalizeColor(prefixColor, "gold"), bold = true },
+            new { text = clean, color = NormalizeColor(textColor, "yellow"), bold = false }
         ];
         return "tellraw @a " + JsonSerializer.Serialize(parts, JsonOptions);
     }

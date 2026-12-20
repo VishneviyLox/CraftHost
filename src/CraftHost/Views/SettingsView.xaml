@@ -208,6 +208,23 @@
                                 <CheckBox Style="{StaticResource ModernCheckBox}" Content="White-list" IsChecked="{Binding WhiteList}" Margin="0,0,18,8"/>
                             </WrapPanel>
 
+                            <Grid Margin="0,4,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Margin="0,0,7,0">
+                                    <TextBlock Text="Цвет префикса [Server]" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding ServerMessageColors}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedPrefixColor}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                                    <TextBlock Text="Цвет текста сообщения сервера" Style="{StaticResource LabelText}"/>
+                                    <ComboBox Style="{StaticResource ModernComboBox}" ItemsSource="{Binding ServerMessageColors}" DisplayMemberPath="Label" SelectedItem="{Binding SelectedTextColor}"/>
+                                </StackPanel>
+                            </Grid>
+                            <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                       Text="Цвета сообщений сервера в чате Minecraft (команды /say из консоли, Telegram, планировщика и кнопок бота отправляются как цветной tellraw). Применяется сразу после сохранения настроек."/>
+
                             <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
