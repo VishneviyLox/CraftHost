@@ -1361,6 +1361,8 @@ public sealed partial class TelegramBotService
         };
 
         var sb = new StringBuilder();
+        sb.AppendLine("👋 <b>Добро пожаловать!</b>");
+        sb.AppendLine();
         sb.AppendLine("🎮 <b>CraftHost</b>");
         sb.AppendLine();
         sb.AppendLine($"🏷 <b>{Html(s.ServerDisplayName)}</b>");
@@ -1532,7 +1534,7 @@ public sealed partial class TelegramBotService
                 if (info.HasContacted)
                 {
                     delivered = await SendTextToUserAsync(added.Id,
-                        $"✅ Вас добавили на сервер <b>{Html(_settingsService.Settings.Server.ServerDisplayName)}</b>! Теперь вы будете получать уведомления.",
+                        BuildWelcomeText(_settingsService.Settings.Server.ServerDisplayName, added.Status == TelegramUserStatus.Admin),
                         ct).ConfigureAwait(false);
                 }
                 string warning = added.HasContacted
@@ -1603,12 +1605,12 @@ public sealed partial class TelegramBotService
         foreach (TelegramUser u in approved.Take(5))
         {
             string label = u.DisplayName.Length > 18 ? u.DisplayName[..18] : u.DisplayName;
-            rows.Add([Button($"⭐ Сделать админом {label}", $"users:adm:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
+            rows.Add([Button($"⭐ Сделать админом {label}", $"users:adm:{u.Id}"), Button("🗑", $"users:del:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
         }
         foreach (TelegramUser u in admins.Take(5))
         {
             string label = u.DisplayName.Length > 18 ? u.DisplayName[..18] : u.DisplayName;
-            rows.Add([Button($"👤 Снять админа {label}", $"users:dem:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
+            rows.Add([Button($"👤 Снять админа {label}", $"users:dem:{u.Id}"), Button("🗑", $"users:del:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
         }
         foreach (TelegramUser u in blocked.Take(5))
         {
@@ -1649,10 +1651,21 @@ public sealed partial class TelegramBotService
         {
             case "ok":
                 _users.Approve(id);
-                bool sent = user?.HasContacted == true && await SendTextToUserAsync(id, $"✅ Вас добавили на сервер <b>{serverName}</b>! Теперь вы будете получать уведомления.", ct).ConfigureAwait(false);
+                bool sent = user?.HasContacted == true && await SendTextToUserAsync(id, BuildWelcomeText(_settingsService.Settings.Server.ServerDisplayName, false), ct).ConfigureAwait(false);
                 prefix = $"✅ Пользователь <b>{Html(name)}</b> одобрен." + (sent ? " Приветственное сообщение отправлено." : (user?.HasContacted == true ? " Сообщение не доставлено." : " ⚠️ Пользователь ещё не писал боту — должен нажать /start."));
                 break;
             case "no":
+                _users.Reject(id);
+                if (user?.HasContacted == true)
+                    await SendTextToUserAsync(id, "❌ Ваша заявка на доступ к серверу отклонена.", ct).ConfigureAwait(false);
+                prefix = $"❌ Заявка пользователя <b>{Html(name)}</b> отклонена.";
+                break;
+            case "del":
+                _users.Remove(id);
+                if (user?.HasContacted == true)
+                    await SendTextToUserAsync(id, "❌ Вас удалили из списка пользователей сервера.", ct).ConfigureAwait(false);
+                prefix = $"🗑 Пользователь <b>{Html(name)}</b> удалён из списка (не заблокирован).";
+                break;
             case "blk":
                 _users.Block(id);
                 if (user?.HasContacted == true)
@@ -1662,8 +1675,8 @@ public sealed partial class TelegramBotService
             case "unblk":
                 _users.Unblock(id);
                 if (user?.HasContacted == true)
-                    await SendTextToUserAsync(id, "✅ Доступ к боту восстановлен. Нажмите /start.", ct).ConfigureAwait(false);
-                prefix = $"♻️ Пользователь <b>{Html(name)}</b> разблокирован.";
+                    await SendTextToUserAsync(id, "♻️ Вы разблокированы. Доступ появится после одобрения администрации.", ct).ConfigureAwait(false);
+                prefix = $"♻️ Пользователь <b>{Html(name)}</b> разблокирован и перемещён в ожидающие одобрения.";
                 break;
             case "adm":
                 _users.Promote(id);

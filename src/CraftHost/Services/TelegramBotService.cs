@@ -783,6 +783,30 @@ public sealed partial class TelegramBotService : IDisposable
 
     private bool IsAdmin(long id) => _users?.IsAdmin(id) ?? _telegram.AdminIds.Contains(id);
 
+    /// <summary>Приветственное сообщение пользователю, которого одобрили или добавили на сервер.</summary>
+    public static string BuildWelcomeText(string serverName, bool isAdmin = false)
+    {
+        string name = string.IsNullOrWhiteSpace(serverName) ? "Minecraft-сервер" : serverName;
+        var sb = new StringBuilder();
+        sb.AppendLine($"👋 <b>Добро пожаловать на сервер «{Html(name)}»!</b>");
+        sb.AppendLine();
+        sb.AppendLine("✅ Вас добавили в список пользователей CraftHost — теперь сюда будут приходить уведомления о запуске, остановке и событиях сервера.");
+        sb.AppendLine();
+        sb.AppendLine("Что доступно в боте:");
+        sb.AppendLine("📊 <b>Статус</b> — работает ли сервер и кто сейчас онлайн");
+        sb.AppendLine("🌐 <b>Адреса</b> — куда подключаться друзьям");
+        sb.AppendLine("ℹ️ <b>О сервере</b> — ядро, версия, мир и порт");
+        sb.AppendLine("❓ <b>Помощь</b> — список всех команд");
+        if (isAdmin)
+        {
+            sb.AppendLine();
+            sb.AppendLine("⭐ У вас права администратора: доступны запуск и остановка сервера, консоль, резервные копии, управление игроками, команды Minecraft и настройки.");
+        }
+        sb.AppendLine();
+        sb.AppendLine("Нажмите /start, чтобы открыть меню с кнопками.");
+        return sb.ToString().TrimEnd();
+    }
+
     /// <summary>Проверяет статус пользователя в магазине пользователей: блокировка/ожидание одобрения.</summary>
     private async Task<bool> CheckUserAccessAsync(string token, long chatId, JsonElement from, long fromId, CancellationToken ct)
     {
@@ -818,7 +842,7 @@ public sealed partial class TelegramBotService : IDisposable
         if (wasUncontacted && user.Status is TelegramUserStatus.Approved or TelegramUserStatus.Admin)
         {
             await SendMessageAsync(token, chatId,
-                $"✅ Вас добавили на сервер <b>{Html(_settingsService.Settings.Server.ServerDisplayName)}</b>! Теперь вы будете получать уведомления. Нажмите /start, чтобы открыть меню.",
+                BuildWelcomeText(_settingsService.Settings.Server.ServerDisplayName, user.Status == TelegramUserStatus.Admin),
                 null, ct).ConfigureAwait(false);
         }
         return true;

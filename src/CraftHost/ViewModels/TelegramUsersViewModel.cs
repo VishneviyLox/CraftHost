@@ -26,6 +26,7 @@ public sealed class TelegramUserItemViewModel
     public bool IsApproved => Status == TelegramUserStatus.Approved;
     public bool IsAdmin => Status == TelegramUserStatus.Admin;
     public bool IsBlocked => Status == TelegramUserStatus.Blocked;
+    public bool CanRemove => IsApproved || IsAdmin;
 }
 
 public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
@@ -41,6 +42,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
     private readonly TelegramUserStore _store;
     private readonly TelegramBotService _bot;
     private readonly IDialogService _dialogs;
+    private readonly SettingsService _settings;
 
     private string _filter = "all";
     private string _searchText = "";
@@ -81,22 +83,25 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand<TelegramUserItemViewModel> UnblockCommand { get; }
     public AsyncRelayCommand<TelegramUserItemViewModel> PromoteCommand { get; }
     public AsyncRelayCommand<TelegramUserItemViewModel> DemoteCommand { get; }
+    public AsyncRelayCommand<TelegramUserItemViewModel> RemoveCommand { get; }
 
-    public TelegramUsersViewModel(MainViewModel main, TelegramUserStore store, TelegramBotService bot, IDialogService dialogs)
+    public TelegramUsersViewModel(MainViewModel main, TelegramUserStore store, TelegramBotService bot, IDialogService dialogs, SettingsService settings)
     {
         _main = main;
         _store = store;
         _bot = bot;
         _dialogs = dialogs;
+        _settings = settings;
         SetFilterCommand = new RelayCommand<string>(key => { if (!string.IsNullOrWhiteSpace(key)) Filter = key; });
         SearchUserCommand = new AsyncRelayCommand(SearchUserAsync);
         AddFoundUserCommand = new RelayCommand(AddFoundUser, () => _resolvedUser != null);
         ApproveCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => ApproveAsync(u));
-        DenyCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => BlockAsync(u, "❌ Заявка отклонена, пользователь заблокирован."));
+        DenyCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => RejectAsync(u));
         BlockCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => BlockAsync(u, "🚫 Пользователь заблокирован."));
         UnblockCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => UnblockAsync(u));
         PromoteCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => PromoteAsync(u));
         DemoteCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => DemoteAsync(u));
+        RemoveCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => RemoveAsync(u));
         _store.UsersChanged += OnChanged;
         Refresh();
     }
@@ -211,7 +216,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         TelegramUser added = _store.AddManual(_resolvedUser.Id, _resolvedUser.FirstName, _resolvedUser.LastName, _resolvedUser.Username, _resolvedUser.HasContacted);
         if (!string.IsNullOrWhiteSpace(_resolvedUser.AvatarFile)) _store.SetAvatar(added.Id, _resolvedUser.AvatarFile);
         if (_resolvedUser.HasContacted)
-            _ = _bot.SendTextToUserAsync(added.Id, $"✅ Вас добавили на сервер <b>{System.Net.WebUtility.HtmlEncode(_settingsName() ?? "")}</b>! Теперь вы будете получать уведомления.");
+            _ = _bot.SendTextToUserAsync(added.Id, TelegramBotService.BuildWelcomeText(ServerName, added.Status == TelegramUserStatus.Admin));
         AddStatus = added.HasContacted
             ? $"Пользователь {added.DisplayName} добавлен в список.{(added.HasContacted ? "" : "")}"
             : $"⚠️ Пользователь {added.DisplayName} добавлен, но он ещё не писал боту — он должен нажать /start, чтобы получать сообщения.";
@@ -222,7 +227,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private string _settingsName() => "CraftHost";
+    private string ServerName => _settings.Settings.Server.ServerDisplayName;
 
     private async Task ApproveAsync(TelegramUserItemViewModel? item)
     {
@@ -230,7 +235,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         _store.Approve(item.Id);
         bool sent = false;
         if (item.HasContacted)
-            sent = await _bot.SendTextToUserAsync(item.Id, "✅ Вас добавили на сервер! Теперь вы будете получать уведомления. Нажмите /start, чтобы открыть меню.");
+            sent = await _bot.SendTextToUserAsync(item.Id, TelegramBotService.BuildWelcomeText(ServerName, item.IsAdmin));
         _main.Notify(sent || !item.HasContacted
             ? $"Пользователь {item.DisplayName} одобрен."
             : $"Пользователь {item.DisplayName} одобрен, но сообщение не доставлено (возможно, он не запускал бота).", sent || !item.HasContacted ? SnackbarKind.Success : SnackbarKind.Warning);
@@ -248,12 +253,33 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
+    private async Task RejectAsync(TelegramUserItemViewModel? item)
+    {
+        if (item == null) return;
+        _store.Reject(item.Id);
+        if (item.HasContacted)
+            await _bot.SendTextToUserAsync(item.Id, "❌ Ваша заявка на доступ к серверу отклонена.");
+        _main.Notify($"Заявка пользователя {item.DisplayName} отклонена.", SnackbarKind.Info);
+        Refresh();
+    }
+
+    private async Task RemoveAsync(TelegramUserItemViewModel? item)
+    {
+        if (item == null) return;
+        bool ok = await _dialogs.ConfirmAsync("Удалить пользователя?", $"Удалить {item.DisplayName} ({item.UsernameText}) из списка пользователей?\nПользователь не будет заблокирован, но перестанет получать уведомления. Чтобы вернуть доступ, его нужно будет снова добавить или одобрить заявку.", "Удалить", "Отмена");
+        if (!ok) return;
+        _store.Remove(item.Id);
+        if (item.HasContacted) await _bot.SendTextToUserAsync(item.Id, "❌ Вас удалили из списка пользователей сервера.");
+        _main.Notify($"Пользователь {item.DisplayName} удалён из списка.", SnackbarKind.Info);
+        Refresh();
+    }
+
     private async Task UnblockAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         _store.Unblock(item.Id);
-        if (item.HasContacted) await _bot.SendTextToUserAsync(item.Id, "✅ Доступ к боту восстановлен. Нажмите /start.");
-        _main.Notify($"Пользователь {item.DisplayName} разблокирован.", SnackbarKind.Success);
+        if (item.HasContacted) await _bot.SendTextToUserAsync(item.Id, "♻️ Вы разблокированы. Доступ появится после одобрения администрации.");
+        _main.Notify($"Пользователь {item.DisplayName} разблокирован и перемещён в ожидающие одобрения.", SnackbarKind.Info);
         Refresh();
     }
 

@@ -181,6 +181,10 @@
                                                     <Button Style="{StaticResource SecondaryButton}" Content="👤 Снять админа" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
                                                             Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}"
                                                             Command="{Binding DataContext.Users.DemoteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                    <Button Style="{StaticResource SecondaryButton}" Content="🗑 Удалить" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                            ToolTip="Удалить из списка без блокировки"
+                                                            Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}"
+                                                            Command="{Binding DataContext.Users.RemoveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
                                                     <Button Style="{StaticResource DangerButton}" Content="🚫 Заблокировать" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
                                                             Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}"
                                                             Command="{Binding DataContext.Users.BlockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>

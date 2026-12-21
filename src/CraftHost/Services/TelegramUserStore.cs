@@ -233,7 +233,27 @@ public sealed class TelegramUserStore
 
     public void Unblock(long id)
     {
-        Update(id, u => u.Status = TelegramUserStatus.Approved, addRecipient: true);
+        // Разблокировка только снимает бан: пользователь снова попадает в ожидающие одобрения
+        // и НЕ добавляется автоматически в одобренные/получатели уведомлений.
+        Update(id, u => u.Status = TelegramUserStatus.Pending, removeAdmin: true, removeRecipient: true);
+    }
+
+    /// <summary>Отклонить заявку: убрать пользователя из списка (не блокируя).</summary>
+    public void Reject(long id) => Remove(id);
+
+    /// <summary>Удалить пользователя из списка (не блокируя).</summary>
+    public void Remove(long id)
+    {
+        lock (_sync)
+        {
+            _users.RemoveAll(x => x.Id == id);
+            TelegramSettings t = _settings.Settings.Telegram;
+            t.AdminIds.Remove(id);
+            t.NotificationChatIds.Remove(id);
+            SaveLocked();
+        }
+        SaveSettings();
+        RaiseChanged();
     }
 
     /// <summary>Ручное добавление по ID (пользователь, возможно, ещё не писал боту — тогда HasContacted=false).</summary>

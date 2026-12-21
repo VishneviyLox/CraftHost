@@ -111,7 +111,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
         _settingsService = settingsService;
         _bot = bot;
         _dialogs = dialogs;
-        _usersViewModel = new TelegramUsersViewModel(main, users, bot, dialogs);
+        _usersViewModel = new TelegramUsersViewModel(main, users, bot, dialogs, settingsService);
 
         SaveAndApplyCommand = new AsyncRelayCommand(SaveAndApplyAsync);
         TestConnectionCommand = new AsyncRelayCommand(TestConnectionAsync, () => !IsTesting);

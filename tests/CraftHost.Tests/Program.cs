@@ -788,7 +788,16 @@ internal static class Program
         store.Block(555);
         Assert(store.IsBlocked(555) && !env.Settings.Settings.Telegram.AdminIds.Contains(555) && !env.Settings.Settings.Telegram.NotificationChatIds.Contains(555), "block removes from lists");
         store.Unblock(555);
-        Assert(store.GetStatus(555) == TelegramUserStatus.Approved, "unblock -> approved");
+        Assert(store.GetStatus(555) == TelegramUserStatus.Pending && !env.Settings.Settings.Telegram.NotificationChatIds.Contains(555) && !env.Settings.Settings.Telegram.AdminIds.Contains(555), "unblock -> pending, not auto-approved");
+        store.Approve(555);
+        store.Remove(555);
+        Assert(store.GetStatus(555) == null && !store.IsBlocked(555) && !env.Settings.Settings.Telegram.NotificationChatIds.Contains(555), "remove deletes user without blocking");
+        (TelegramUser pendingUser, _) = store.EnsureProfile(556, "Пётр", "", "petr_test");
+        Assert(pendingUser.Status == TelegramUserStatus.Pending, "new pending user 2");
+        store.Reject(556);
+        Assert(store.GetStatus(556) == null && !store.IsBlocked(556), "reject removes pending request without blocking");
+        (TelegramUser again, bool againNew) = store.EnsureProfile(556, "Пётр", "", "petr_test");
+        Assert(againNew && again.Status == TelegramUserStatus.Pending, "rejected user can request again");
         TelegramUser manual = store.AddManual(777, "Без", "Бота", "");
         Assert(manual.Status == TelegramUserStatus.Approved && !manual.HasContacted && env.Settings.Settings.Telegram.NotificationChatIds.Contains(777), "manual add without contact");
         var hidden = new TelegramUser { Id = 888, FirstName = "\u200b\u200c\u200d\u2060", Username = "hidden_name" };

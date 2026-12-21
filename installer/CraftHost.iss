@@ -1,9 +1,9 @@
-﻿; Inno Setup script for CraftHost.
+; Inno Setup script for CraftHost.
 ; Build:  "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\CraftHost.iss
 ; Requires published single-file EXE in dist\win-x64\CraftHost.exe (run scripts\publish.ps1 first).
 
 #define MyAppName "CraftHost"
-#define MyAppVersion "1.7.0"
+#define MyAppVersion "1.7.1"
 #define MyAppPublisher "CraftHost"
 #define MyAppURL "https://github.com/VishneviyLox/CraftHost"
 #define MyAppExeName "CraftHost.exe"
