@@ -20,6 +20,10 @@ public sealed class AppServices
     public required ItemCatalogService ItemCatalog { get; init; }
     public required BlueMapService BlueMap { get; init; }
     public required SchedulerService Scheduler { get; init; }
+    public required TelegramUserStore TelegramUsers { get; init; }
+    public required CustomCommandService CustomCommands { get; init; }
+    public required AutoShutdownService AutoShutdown { get; init; }
+    public required PlayerVisualService PlayerVisuals { get; init; }
     public required SystemMonitorService Monitor { get; init; }
     public required TelegramBotService TelegramBot { get; init; }
     public required AutoStartService AutoStart { get; init; }

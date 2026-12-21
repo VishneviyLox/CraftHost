@@ -67,6 +67,14 @@ public sealed partial class TelegramBotService
                 await HandleScheduleCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
                 break;
 
+            case "users":
+                await HandleUsersCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
+                break;
+
+            case "map":
+                await HandleMapCallbackAsync(token, chatId, messageId, parts, ct).ConfigureAwait(false);
+                break;
+
             case "say":
                 _pendingInputs[chatId] = new PendingInput { Kind = "say" };
                 await EditOrSendAsync(token, chatId, messageId,
@@ -1294,6 +1302,10 @@ public sealed partial class TelegramBotService
                 t.NotifyResourceAlerts = !t.NotifyResourceAlerts;
                 _telegram.NotifyResourceAlerts = t.NotifyResourceAlerts;
                 break;
+            case "autoshutdown":
+                t.NotifyAutoShutdown = !t.NotifyAutoShutdown;
+                _telegram.NotifyAutoShutdown = t.NotifyAutoShutdown;
+                break;
             default:
                 return Task.CompletedTask;
         }
@@ -1372,6 +1384,7 @@ public sealed partial class TelegramBotService
         [Button("💾 Бэкапы", "backups"), Button("📜 Логи", "logs"), Button("🎮 Консоль", "console")],
         [Button("⚔️ Управление игроками", "pl"), Button("🚫 Забаненные", "bans"), Button("📢 Уведомление", "notify")],
         [Button("📣 Написать в игру", "say"), Button("📋 Whitelist", "wl"), Button("🗓 Планировщик", "sch")],
+        [Button("👥 Пользователи", "users"), Button("🗺 Карта", "map")],
         [Button("🌐 Адреса", "addresses"), Button("⚙️ Настройки", "settings")],
         [Button("ℹ️ О сервере", "info"), Button("❓ Помощь", "help")]
     ];
@@ -1501,7 +1514,220 @@ public sealed partial class TelegramBotService
                 await RunAdminServerCommandAsync(token, chatId, command, null, ct).ConfigureAwait(false);
                 return;
             }
+            case "adduser":
+            {
+                if (_users == null)
+                {
+                    await SendMessageAsync(token, chatId, "⚠️ Хранилище пользователей недоступно.", BackKeyboard(), ct).ConfigureAwait(false);
+                    return;
+                }
+                TelegramUser? info = await ResolveUserAsync(clean, ct).ConfigureAwait(false);
+                if (info == null)
+                {
+                    await SendMessageAsync(token, chatId, "⚠️ Пользователь не найден. Проверьте ID или @username (пользователь должен хотя бы раз запустить бота).", BackKeyboard(), ct).ConfigureAwait(false);
+                    return;
+                }
+                TelegramUser added = _users.AddManual(info.Id, info.FirstName, info.LastName, info.Username);
+                bool delivered = false;
+                if (info.HasContacted)
+                {
+                    delivered = await SendTextToUserAsync(added.Id,
+                        $"✅ Вас добавили на сервер <b>{Html(_settingsService.Settings.Server.ServerDisplayName)}</b>! Теперь вы будете получать уведомления.",
+                        ct).ConfigureAwait(false);
+                }
+                string warning = added.HasContacted
+                    ? (delivered ? "Сообщение отправлено пользователю." : "Пользователь добавлен, но сообщение сейчас не доставлено (проверьте, что он не блокировал бота).")
+                    : "⚠️ Пользователь ещё не писал боту — он должен нажать /start в боте, чтобы получать сообщения.";
+                await SendMessageAsync(token, chatId,
+                    $"✅ Пользователь <b>{Html(added.DisplayName)}</b> ({Html(added.UsernameText)}, ID <code>{added.Id}</code>) добавлен в список.\n\n{warning}",
+                    new object[][] { [Button("👥 Пользователи", "users"), Button("◀️ В меню", "menu")] }, ct).ConfigureAwait(false);
+                return;
+            }
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Пользователи Telegram (заявки, админы, чёрный список) и карта
+    // ---------------------------------------------------------------------
+
+    private async Task ShowUsersAsync(string token, long chatId, int messageId, string? prefix, CancellationToken ct)
+    {
+        if (_users == null)
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Управление пользователями недоступно.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+        IReadOnlyList<TelegramUser> all = _users.GetUsers();
+        var pending = all.Where(u => u.Status == TelegramUserStatus.Pending).ToList();
+        var approved = all.Where(u => u.Status == TelegramUserStatus.Approved).ToList();
+        var admins = all.Where(u => u.Status == TelegramUserStatus.Admin).ToList();
+        var blocked = all.Where(u => u.Status == TelegramUserStatus.Blocked).ToList();
+
+        var sb = new StringBuilder();
+        sb.AppendLine("👥 <b>Пользователи бота</b>");
+        sb.AppendLine();
+        sb.AppendLine($"⏳ Ожидают одобрения: <b>{pending.Count}</b> · 👤 Пользователи: <b>{approved.Count}</b> · ⭐ Админы: <b>{admins.Count}</b> · 🚫 Заблокированы: <b>{blocked.Count}</b>");
+        if (pending.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("<b>Ожидают одобрения:</b>");
+            foreach (TelegramUser u in pending.Take(10))
+                sb.AppendLine($"• {Html(u.DisplayName)} ({Html(u.UsernameText)}) · <code>{u.Id}</code>");
+        }
+        if (approved.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("<b>Пользователи:</b>");
+            foreach (TelegramUser u in approved.Take(10))
+                sb.AppendLine($"• {Html(u.DisplayName)} ({Html(u.UsernameText)})" + (u.HasContacted ? "" : " ⚠️ не писал боту"));
+        }
+        if (admins.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("<b>Администраторы:</b>");
+            foreach (TelegramUser u in admins.Take(10)) sb.AppendLine($"• ⭐ {Html(u.DisplayName)} ({Html(u.UsernameText)})");
+        }
+        if (blocked.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"<b>Заблокированы:</b> {blocked.Count}");
+        }
+        string text = string.IsNullOrWhiteSpace(prefix) ? sb.ToString().TrimEnd() : prefix + "\n\n" + sb.ToString().TrimEnd();
+
+        var rows = new List<object[]>();
+        foreach (TelegramUser u in pending.Take(5))
+        {
+            string label = u.DisplayName.Length > 18 ? u.DisplayName[..18] : u.DisplayName;
+            rows.Add([Button($"✅ {label}", $"users:ok:{u.Id}"), Button("❌ Отклонить", $"users:no:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
+        }
+        foreach (TelegramUser u in approved.Take(5))
+        {
+            string label = u.DisplayName.Length > 18 ? u.DisplayName[..18] : u.DisplayName;
+            rows.Add([Button($"⭐ Сделать админом {label}", $"users:adm:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
+        }
+        foreach (TelegramUser u in admins.Take(5))
+        {
+            string label = u.DisplayName.Length > 18 ? u.DisplayName[..18] : u.DisplayName;
+            rows.Add([Button($"👤 Снять админа {label}", $"users:dem:{u.Id}"), Button("🚫", $"users:blk:{u.Id}")]);
+        }
+        foreach (TelegramUser u in blocked.Take(5))
+        {
+            string label = u.DisplayName.Length > 18 ? u.DisplayName[..18] : u.DisplayName;
+            rows.Add([Button($"♻️ Разблокировать {label}", $"users:unblk:{u.Id}")]);
+        }
+        rows.Add([Button("➕ Добавить по ID / @username", "users:add"), Button("🔄 Обновить", "users")]);
+        rows.Add([Button("◀️ В меню", "menu")]);
+        await EditOrSendAsync(token, chatId, messageId, text, rows.ToArray(), ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleUsersCallbackAsync(string token, long chatId, int messageId, string[] parts, CancellationToken ct)
+    {
+        if (_users == null)
+        {
+            await EditOrSendAsync(token, chatId, messageId, "⚠️ Управление пользователями недоступно.", BackKeyboard(), ct).ConfigureAwait(false);
+            return;
+        }
+        string action = parts.Length > 1 ? parts[1] : "";
+        if (action == "add")
+        {
+            _pendingInputs[chatId] = new PendingInput { Kind = "adduser" };
+            await EditOrSendAsync(token, chatId, messageId,
+                "➕ <b>Добавить пользователя</b>\n\nОтправьте ID или @username пользователя следующим сообщением. Если пользователь ещё не писал боту, он сможет получать сообщения только после команды /start.",
+                new object[][] { [Button("❌ Отмена", "input:cancel")] }, ct).ConfigureAwait(false);
+            return;
+        }
+        if (parts.Length < 3 || !long.TryParse(parts[2], out long id))
+        {
+            await ShowUsersAsync(token, chatId, messageId, null, ct).ConfigureAwait(false);
+            return;
+        }
+        TelegramUser? user = _users.GetUser(id);
+        string name = user?.DisplayName ?? ("ID " + id);
+        string serverName = Html(_settingsService.Settings.Server.ServerDisplayName);
+        string prefix;
+        switch (action)
+        {
+            case "ok":
+                _users.Approve(id);
+                bool sent = user?.HasContacted == true && await SendTextToUserAsync(id, $"✅ Вас добавили на сервер <b>{serverName}</b>! Теперь вы будете получать уведомления.", ct).ConfigureAwait(false);
+                prefix = $"✅ Пользователь <b>{Html(name)}</b> одобрен." + (sent ? " Приветственное сообщение отправлено." : (user?.HasContacted == true ? " Сообщение не доставлено." : " ⚠️ Пользователь ещё не писал боту — должен нажать /start."));
+                break;
+            case "no":
+            case "blk":
+                _users.Block(id);
+                if (user?.HasContacted == true)
+                    await SendTextToUserAsync(id, "🚫 Вы заблокированы. Свяжитесь с администрацией для разблокировки.", ct).ConfigureAwait(false);
+                prefix = $"🚫 Пользователь <b>{Html(name)}</b> заблокирован.";
+                break;
+            case "unblk":
+                _users.Unblock(id);
+                if (user?.HasContacted == true)
+                    await SendTextToUserAsync(id, "✅ Доступ к боту восстановлен. Нажмите /start.", ct).ConfigureAwait(false);
+                prefix = $"♻️ Пользователь <b>{Html(name)}</b> разблокирован.";
+                break;
+            case "adm":
+                _users.Promote(id);
+                if (user?.HasContacted == true)
+                    await SendTextToUserAsync(id, "⭐ Вам выданы права администратора сервера.", ct).ConfigureAwait(false);
+                prefix = $"⭐ Пользователь <b>{Html(name)}</b> назначен администратором.";
+                break;
+            case "dem":
+                _users.Demote(id);
+                if (user?.HasContacted == true)
+                    await SendTextToUserAsync(id, "Права администратора сняты.", ct).ConfigureAwait(false);
+                prefix = $"👤 Пользователь <b>{Html(name)}</b> больше не администратор.";
+                break;
+            default:
+                prefix = "";
+                break;
+        }
+        await ShowUsersAsync(token, chatId, messageId, prefix, ct).ConfigureAwait(false);
+    }
+
+    private async Task HandleMapCallbackAsync(string token, long chatId, int messageId, string[] parts, CancellationToken ct)
+    {
+        string action = parts.Length > 1 ? parts[1] : "";
+        if (action is "on" or "off")
+        {
+            if (_server.Status != ServerStatus.Running)
+            {
+                await EditOrSendAsync(token, chatId, messageId, "⚪ Сервер не запущен — управлять картой BlueMap нельзя.", BackKeyboard(), ct).ConfigureAwait(false);
+                return;
+            }
+            try { await _server.SendCommandAsync(action == "on" ? "bluemap start" : "bluemap stop").ConfigureAwait(false); } catch { /* ignore */ }
+        }
+        var sb = new StringBuilder();
+        sb.AppendLine("🗺 <b>Карта мира (BlueMap)</b>");
+        sb.AppendLine();
+        BlueMapStatus? status = _blueMap?.Detect();
+        if (status == null || !status.Installed)
+        {
+            sb.AppendLine("BlueMap не установлен. Установите его во вкладке «Карта» в приложении CraftHost.");
+        }
+        else
+        {
+            sb.AppendLine($"✅ BlueMap {Html(status.Version ?? "")} · порт <code>{status.Port}</code>");
+            sb.AppendLine($"🖥 Локально: <code>{Html(status.LocalUrl)}</code>");
+            if (!string.IsNullOrWhiteSpace(status.RemoteUrl)) sb.AppendLine($"🌐 Для друзей: <code>{Html(status.RemoteUrl)}</code>");
+            else sb.AppendLine("🌐 Внешний адрес не найден (Radmin VPN/Hamachi не активны).");
+            sb.AppendLine();
+            sb.AppendLine("Кнопки ниже включают/выключают рендер BlueMap (команды /bluemap start и /bluemap stop). Веб-версия карты открывается по ссылке.");
+        }
+        string text = action switch
+        {
+            "on" => "🟢 Рендер карты включён.\n\n" + sb.ToString().TrimEnd(),
+            "off" => "🔴 Рендер карты приостановлен.\n\n" + sb.ToString().TrimEnd(),
+            _ => sb.ToString().TrimEnd()
+        };
+        var rows = new List<object[]>();
+        if (status is { Installed: true })
+        {
+            rows.Add([Button("🟢 Включить карту", "map:on"), Button("🔴 Выключить карту", "map:off")]);
+            string url = !string.IsNullOrWhiteSpace(status.RemoteUrl) ? status.RemoteUrl! : status.LocalUrl;
+            rows.Add([new { text = "🌐 Открыть веб-версию карты", url }]);
+        }
+        rows.Add([Button("🔄 Обновить", "map"), Button("◀️ В меню", "menu")]);
+        await EditOrSendAsync(token, chatId, messageId, text, rows.ToArray(), ct).ConfigureAwait(false);
     }
 
     private object[][] SettingsKeyboard() =>
@@ -1511,6 +1737,7 @@ public sealed partial class TelegramBotService
         [Button($"💥 Аварийное завершение: {OnOff(_telegram.NotifyCrash)}", "cfg:crash")],
         [Button($"💾 Резервные копии: {OnOff(_telegram.NotifyBackups)}", "cfg:backups")],
         [Button($"🔥 Высокая нагрузка: {OnOff(_telegram.NotifyResourceAlerts)}", "cfg:alerts")],
+        [Button($"⏳ Скорое выключение сервера: {OnOff(_telegram.NotifyAutoShutdown)}", "cfg:autoshutdown")],
         [Button("🔄 Обновить", "settings"), Button("◀️ В меню", "menu")]
     ];
 
@@ -1643,6 +1870,7 @@ public sealed partial class TelegramBotService
         sb.AppendLine($"💥 Аварийное завершение: {OnOff(_telegram.NotifyCrash)}");
         sb.AppendLine($"💾 Резервные копии: {OnOff(_telegram.NotifyBackups)}");
         sb.AppendLine($"🔥 Высокая нагрузка: {OnOff(_telegram.NotifyResourceAlerts)}");
+        sb.AppendLine($"⏳ Скорое выключение пустого сервера: {OnOff(_telegram.NotifyAutoShutdown)}");
         sb.AppendLine();
         sb.AppendLine($"Порог CPU: {_telegram.CpuAlertThreshold}% · порог RAM: {_telegram.RamAlertThreshold}% · пауза: {_telegram.AlertCooldownMinutes} мин");
         sb.AppendLine($"Администраторы: {_telegram.AdminIds.Count} · получатели уведомлений: {_telegram.NotificationChatIds.Count}");

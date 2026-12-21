@@ -49,6 +49,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public PlayersViewModel Players { get; }
     public MapViewModel Map { get; }
     public SchedulerViewModel Scheduler { get; }
+    public CommandsViewModel Commands { get; }
     public SettingsViewModel Settings { get; }
     public BackupsViewModel Backups { get; }
     public TelegramViewModel Telegram { get; }
@@ -106,17 +107,19 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         Console = new ConsoleViewModel(_server, Notify);
         Dashboard = new DashboardViewModel(this, services.Monitor, _server, Console, _settingsService, services.Addresses, services.PingService, services.Firewall, _dialogs);
-        Players = new PlayersViewModel(this, _server, services.Players, services.Bans, services.ItemIcons, services.ItemCatalog, _dialogs, _settingsService);
+        Players = new PlayersViewModel(this, _server, services.Players, services.Bans, services.ItemIcons, services.ItemCatalog, _dialogs, _settingsService, services.PlayerVisuals);
         Map = new MapViewModel(this, _server, services.BlueMap, _settingsService, _dialogs);
         Scheduler = new SchedulerViewModel(this, services.Scheduler, _dialogs);
+        Commands = new CommandsViewModel(this, services.CustomCommands, _settingsService, _dialogs);
         Settings = new SettingsViewModel(this, _settingsService, services.PropertiesService, services.JavaLocator, services.CoreDownloadService, _dialogs, services.AutoStart, _appLog);
         Backups = new BackupsViewModel(this, _server, services.BackupService, _settingsService, _dialogs);
-        Telegram = new TelegramViewModel(this, _settingsService, services.TelegramBot, _dialogs);
+        Telegram = new TelegramViewModel(this, _settingsService, services.TelegramBot, _dialogs, services.TelegramUsers, services.BlueMap);
 
         NavigationItems.Add(new NavigationItem { Title = "Обзор", Glyph = "\uE80F", PageKey = "dashboard", IsSelected = true });
         NavigationItems.Add(new NavigationItem { Title = "Игроки", Glyph = "\uE716", PageKey = "players" });
         NavigationItems.Add(new NavigationItem { Title = "Карта", Glyph = "\uE81D", PageKey = "map" });
         NavigationItems.Add(new NavigationItem { Title = "Планировщик", Glyph = "\uE823", PageKey = "scheduler" });
+        NavigationItems.Add(new NavigationItem { Title = "Команды", Glyph = "\uE756", PageKey = "commands" });
         NavigationItems.Add(new NavigationItem { Title = "Консоль", Glyph = "\uE756", PageKey = "console" });
         NavigationItems.Add(new NavigationItem { Title = "Резервные копии", Glyph = "\uE81C", PageKey = "backups" });
         NavigationItems.Add(new NavigationItem { Title = "Telegram-бот", Glyph = "\uE8BD", PageKey = "telegram" });
@@ -160,6 +163,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             "players" => Players,
             "map" => Map,
             "scheduler" => Scheduler,
+            "commands" => Commands,
             "console" => Console,
             "backups" => Backups,
             "telegram" => Telegram,
@@ -177,6 +181,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             case PlayersViewModel players: players.OnNavigatedTo(); break;
             case MapViewModel map: map.OnNavigatedTo(); break;
             case SchedulerViewModel scheduler: scheduler.OnNavigatedTo(); break;
+            case CommandsViewModel commands: commands.OnNavigatedTo(); break;
             case ConsoleViewModel console: console.OnNavigatedTo(); break;
             case BackupsViewModel backups: backups.OnNavigatedTo(); break;
         }
@@ -390,9 +395,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Backups.Dispose();
         Map.Dispose();
         Scheduler.Dispose();
+        Commands.Dispose();
         Telegram.Dispose();
         _services.Bans.Dispose();
         _services.Scheduler.Dispose();
+        _services.CustomCommands.Dispose();
+        _services.AutoShutdown.Dispose();
         _snackbarCts?.Cancel();
         _snackbarCts?.Dispose();
         _lifetimeCts.Dispose();

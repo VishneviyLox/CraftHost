@@ -11,6 +11,11 @@ public sealed record ColorOption(string Value, string Label)
     public override string ToString() => Label;
 }
 
+public sealed record TimeUnitOption(string Label, int Seconds)
+{
+    public override string ToString() => Label;
+}
+
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
@@ -78,6 +83,17 @@ public sealed class SettingsViewModel : ObservableObject
     private string _backupRetentionText = "";
     private bool _minimizeToTray;
     private bool _runAtStartup;
+    private bool _autoShutdownEnabled;
+    private string _autoShutdownIdleText = "10";
+    private string _autoShutdownCountdownText = "60";
+    private string _autoShutdownIdleValueText = "10";
+    private string _autoShutdownCountdownValueText = "60";
+    private TimeUnitOption? _selectedIdleUnit;
+    private TimeUnitOption? _selectedCountdownUnit;
+    private string _cpuLimitText = "30";
+    private string _ramLimitText = "12";
+    private string _diskLimitText = "50";
+    private string _networkLimitText = "50";
 
     private DownloadCoreOption? _selectedDownloadCore;
     private string? _selectedDownloadVersion;
@@ -241,6 +257,18 @@ public sealed class SettingsViewModel : ObservableObject
     public string BackupRetentionText { get => _backupRetentionText; set => SetProperty(ref _backupRetentionText, value); }
     public bool MinimizeToTray { get => _minimizeToTray; set => SetProperty(ref _minimizeToTray, value); }
     public bool RunAtStartup { get => _runAtStartup; set => SetProperty(ref _runAtStartup, value); }
+    public bool AutoShutdownEnabled { get => _autoShutdownEnabled; set => SetProperty(ref _autoShutdownEnabled, value); }
+    public string AutoShutdownIdleText { get => _autoShutdownIdleText; set => SetProperty(ref _autoShutdownIdleText, value); }
+    public string AutoShutdownCountdownText { get => _autoShutdownCountdownText; set => SetProperty(ref _autoShutdownCountdownText, value); }
+    public IReadOnlyList<TimeUnitOption> TimeUnits { get; } = [new("Секунды", 1), new("Минуты", 60), new("Часы", 3600)];
+    public string AutoShutdownIdleValueText { get => _autoShutdownIdleValueText; set => SetProperty(ref _autoShutdownIdleValueText, value); }
+    public string AutoShutdownCountdownValueText { get => _autoShutdownCountdownValueText; set => SetProperty(ref _autoShutdownCountdownValueText, value); }
+    public TimeUnitOption? SelectedIdleUnit { get => _selectedIdleUnit; set => SetProperty(ref _selectedIdleUnit, value); }
+    public TimeUnitOption? SelectedCountdownUnit { get => _selectedCountdownUnit; set => SetProperty(ref _selectedCountdownUnit, value); }
+    public string CpuLimitText { get => _cpuLimitText; set => SetProperty(ref _cpuLimitText, value); }
+    public string RamLimitText { get => _ramLimitText; set => SetProperty(ref _ramLimitText, value); }
+    public string DiskLimitText { get => _diskLimitText; set => SetProperty(ref _diskLimitText, value); }
+    public string NetworkLimitText { get => _networkLimitText; set => SetProperty(ref _networkLimitText, value); }
 
     public DownloadCoreOption? SelectedDownloadCore
     {
@@ -378,6 +406,19 @@ public sealed class SettingsViewModel : ObservableObject
             BackupRetentionText = s.BackupRetentionCount.ToString();
             MinimizeToTray = _settingsService.Settings.Preferences.MinimizeToTrayOnClose;
             RunAtStartup = _settingsService.Settings.Preferences.RunAtStartup;
+            AutoShutdownEnabled = prefs.AutoShutdownEnabled;
+            int idleSeconds = prefs.AutoShutdownIdleSeconds > 0 ? prefs.AutoShutdownIdleSeconds : Math.Max(1, prefs.AutoShutdownIdleMinutes) * 60;
+            TimeUnitOption idleUnit = idleSeconds >= 3600 && idleSeconds % 3600 == 0 ? TimeUnits[2] : idleSeconds >= 60 && idleSeconds % 60 == 0 ? TimeUnits[1] : TimeUnits[0];
+            SelectedIdleUnit = idleUnit;
+            AutoShutdownIdleValueText = (idleSeconds / idleUnit.Seconds).ToString();
+            int countdownSeconds = Math.Max(5, prefs.AutoShutdownCountdownSeconds);
+            TimeUnitOption countdownUnit = countdownSeconds >= 3600 && countdownSeconds % 3600 == 0 ? TimeUnits[2] : countdownSeconds >= 60 && countdownSeconds % 60 == 0 ? TimeUnits[1] : TimeUnits[0];
+            SelectedCountdownUnit = countdownUnit;
+            AutoShutdownCountdownValueText = (countdownSeconds / countdownUnit.Seconds).ToString();
+            CpuLimitText = prefs.CpuLimitPercent.ToString();
+            RamLimitText = prefs.RamLimitGb.ToString();
+            DiskLimitText = prefs.DiskLimitGb.ToString();
+            NetworkLimitText = prefs.NetworkLimitMbps.ToString();
             DownloadCore matching = s.CoreType.ToDownloadCore() ?? DownloadCore.Vanilla;
             SelectedDownloadCore = DownloadCores.FirstOrDefault(c => c.Value == matching) ?? DownloadCores[0];
             _selectedDetectedJava = DetectedJavas.FirstOrDefault(j => string.Equals(j.Path, s.JavaPath, StringComparison.OrdinalIgnoreCase));
@@ -745,8 +786,42 @@ public sealed class SettingsViewModel : ObservableObject
         s.BackupOnStop = BackupOnStop;
         s.BackupRetentionCount = retention;
 
+        if (!int.TryParse((AutoShutdownIdleValueText ?? "").Trim(), out int idleValue) || idleValue < 1)
+        {
+            error = "Пустое время до предупреждения должно быть целым положительным числом.";
+            return false;
+        }
+        int idleSec = checked(idleValue * (SelectedIdleUnit?.Seconds ?? 60));
+        if (idleSec is < 1 or > 604800)
+        {
+            error = "Пустое время до предупреждения должно быть от 1 секунды до 7 дней.";
+            return false;
+        }
+        if (!int.TryParse((AutoShutdownCountdownValueText ?? "").Trim(), out int countdownValue) || countdownValue < 1)
+        {
+            error = "Таймер до выключения должен быть целым положительным числом.";
+            return false;
+        }
+        int countdownSec = checked(countdownValue * (SelectedCountdownUnit?.Seconds ?? 1));
+        if (countdownSec is < 5 or > 86400)
+        {
+            error = "Таймер до выключения должен быть от 5 секунд до 24 часов.";
+            return false;
+        }
+        if (!TryParseInt(CpuLimitText, 1, 100, "Лимит CPU (%)", out int cpuLimit, out error)) return false;
+        if (!TryParseInt(RamLimitText, 1, 1024, "Лимит ОЗУ (ГБ)", out int ramLimit, out error)) return false;
+        if (!TryParseInt(DiskLimitText, 1, 100000, "Лимит диска (ГБ)", out int diskLimit, out error)) return false;
+        if (!TryParseInt(NetworkLimitText, 1, 100000, "Лимит интернета (Мбит/с)", out int netLimit, out error)) return false;
         _settingsService.Settings.Preferences.MinimizeToTrayOnClose = MinimizeToTray;
         _settingsService.Settings.Preferences.RunAtStartup = RunAtStartup;
+        _settingsService.Settings.Preferences.AutoShutdownEnabled = AutoShutdownEnabled;
+        _settingsService.Settings.Preferences.AutoShutdownIdleSeconds = idleSec;
+        _settingsService.Settings.Preferences.AutoShutdownIdleMinutes = Math.Max(1, idleSec / 60);
+        _settingsService.Settings.Preferences.AutoShutdownCountdownSeconds = countdownSec;
+        _settingsService.Settings.Preferences.CpuLimitPercent = cpuLimit;
+        _settingsService.Settings.Preferences.RamLimitGb = ramLimit;
+        _settingsService.Settings.Preferences.DiskLimitGb = diskLimit;
+        _settingsService.Settings.Preferences.NetworkLimitMbps = netLimit;
         _settingsService.Settings.Preferences.ServerMessagePrefixColor = SelectedPrefixColor.Value;
         _settingsService.Settings.Preferences.ServerMessageTextColor = SelectedTextColor.Value;
         return true;

@@ -42,7 +42,7 @@
                     <TextBlock Text="&#xE81C;" FontFamily="{StaticResource IconFont}" FontSize="15" Foreground="{StaticResource SkyBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <StackPanel Grid.Column="1" Margin="13,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="Копии создаются в формате ZIP и хранятся в подпапке backups внутри папки сервера. При создании копии на работающем сервере запись мира кратковременно приостанавливается, а перед восстановлением автоматически делается страховочная копия." FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                    <TextBlock Text="ZIP-копии хранятся в папке backups внутри папки сервера. Перед восстановлением создаётся страховочная копия." FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
                     <TextBlock Text="{Binding BackupDirectoryText}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
             </Grid>

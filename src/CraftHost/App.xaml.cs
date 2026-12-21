@@ -69,12 +69,23 @@ public partial class App : Application
             var coreDownloadService = new CoreDownloadService();
             var banService = new BanService(settingsService, serverManager);
             var scheduler = new SchedulerService(settingsService, serverManager, paths);
-            var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog, bans: banService);
+            var telegramUsers = new TelegramUserStore(settingsService, paths);
+            var customCommands = new CustomCommandService(settingsService, serverManager, paths);
+            customCommands.Regenerate();
+            var playerVisuals = new PlayerVisualService(paths);
+            var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog, bans: banService, users: telegramUsers);
+            var autoShutdown = new AutoShutdownService(settingsService, serverManager, text =>
+            {
+                if (settingsService.Settings.Telegram.Enabled && settingsService.Settings.Telegram.NotifyAutoShutdown)
+                    return telegramBot.BroadcastToAllAsync(text);
+                return Task.FromResult(0);
+            });
             scheduler.TelegramBroadcast = text => telegramBot.BroadcastToAllAsync(text);
             telegramBot.AttachScheduler(scheduler);
             var autoStart = new AutoStartService(appLog);
             var firewall = new FirewallService();
             var blueMap = new BlueMapService(settingsService, addresses, javaLocator);
+            telegramBot.AttachBlueMap(blueMap);
             var dialogs = new DialogService();
 
             Services = new AppServices
@@ -96,6 +107,10 @@ public partial class App : Application
                 ItemCatalog = new ItemCatalogService(settingsService),
                 BlueMap = blueMap,
                 Scheduler = scheduler,
+                TelegramUsers = telegramUsers,
+                CustomCommands = customCommands,
+                AutoShutdown = autoShutdown,
+                PlayerVisuals = playerVisuals,
                 Monitor = monitor,
                 TelegramBot = telegramBot,
                 AutoStart = autoStart,

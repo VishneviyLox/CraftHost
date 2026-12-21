@@ -33,6 +33,8 @@ public sealed partial class TelegramBotService : IDisposable
     private readonly NetworkAddressResolver _addresses;
     private readonly AppLog _appLog;
     private readonly BanService? _bans;
+    private readonly TelegramUserStore? _users;
+    private BlueMapService? _blueMap;
     private SchedulerService? _scheduler;
     private readonly string _apiBase;
     private readonly ConcurrentDictionary<long, ScheduleDraft> _scheduleDrafts = new();
@@ -91,7 +93,8 @@ public sealed partial class TelegramBotService : IDisposable
         NetworkAddressResolver addresses,
         AppLog appLog,
         string apiBase = DefaultApiBase,
-        BanService? bans = null)
+        BanService? bans = null,
+        TelegramUserStore? users = null)
     {
         _settingsService = settingsService;
         _server = server;
@@ -100,6 +103,7 @@ public sealed partial class TelegramBotService : IDisposable
         _addresses = addresses;
         _appLog = appLog;
         _bans = bans;
+        _users = users;
         // Telegram ожидает путь /bot<token>/<method> без слэша между "bot" и токеном.
         _apiBase = apiBase.TrimEnd('/');
 
@@ -330,6 +334,7 @@ public sealed partial class TelegramBotService : IDisposable
         string text = (textEl.GetString() ?? "").Trim();
         if (text.Length == 0) return;
 
+        if (!await CheckUserAccessAsync(token, chatId, from, fromId, ct).ConfigureAwait(false)) return;
         bool isAdmin = IsAdmin(fromId);
 
         // Кнопки постоянной клавиатуры внизу экрана приходят как обычный текст.
@@ -496,6 +501,10 @@ public sealed partial class TelegramBotService : IDisposable
             case "/reminders":
                 await ShowSchedulerAsync(token, chatId, 0, null, ct).ConfigureAwait(false);
                 break;
+            case "/users":
+            case "/userlist":
+                await ShowUsersAsync(token, chatId, 0, null, ct).ConfigureAwait(false);
+                break;
             case "/op":
                 await HandlePlayerCommandAsync(token, chatId, arguments, PlayerCommand.Op, ct).ConfigureAwait(false);
                 break;
@@ -560,6 +569,7 @@ public sealed partial class TelegramBotService : IDisposable
 
         await AnswerCallbackAsync(token, callbackId, "", ct).ConfigureAwait(false);
 
+        if (!await CheckUserAccessAsync(token, chatId, from, fromId, ct).ConfigureAwait(false)) return;
         bool isAdmin = IsAdmin(fromId);
         // Обычным пользователям доступны только публичные экраны с префиксом "u:".
         if (!isAdmin && !data.StartsWith("u:", StringComparison.Ordinal))
@@ -769,6 +779,172 @@ public sealed partial class TelegramBotService : IDisposable
     }
 
     public void AttachScheduler(SchedulerService scheduler) => _scheduler = scheduler;
+    public void AttachBlueMap(BlueMapService blueMap) => _blueMap = blueMap;
+
+    private bool IsAdmin(long id) => _users?.IsAdmin(id) ?? _telegram.AdminIds.Contains(id);
+
+    /// <summary>Проверяет статус пользователя в магазине пользователей: блокировка/ожидание одобрения.</summary>
+    private async Task<bool> CheckUserAccessAsync(string token, long chatId, JsonElement from, long fromId, CancellationToken ct)
+    {
+        if (_users == null) return true;
+        string firstName = from.TryGetProperty("first_name", out JsonElement fn) ? fn.GetString() ?? "" : "";
+        string lastName = from.TryGetProperty("last_name", out JsonElement ln) ? ln.GetString() ?? "" : "";
+        string username = from.TryGetProperty("username", out JsonElement un) ? un.GetString() ?? "" : "";
+        TelegramUser? before = _users.GetUser(fromId);
+        bool wasUncontacted = before is { HasContacted: false };
+        (TelegramUser user, bool isNew) = _users.EnsureProfile(fromId, firstName, lastName, username);
+        if (string.IsNullOrEmpty(user.AvatarFile))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    string? file = await DownloadAvatarAsync(token, fromId, ct).ConfigureAwait(false);
+                    if (file != null) _users.SetAvatar(fromId, file);
+                }
+                catch { /* ignore */ }
+            });
+        }
+        if (user.Status == TelegramUserStatus.Blocked)
+        {
+            await SendMessageAsync(token, chatId, "🚫 Вы заблокированы. Свяжитесь с администрацией для разблокировки.", null, ct).ConfigureAwait(false);
+            return false;
+        }
+        if (user.Status == TelegramUserStatus.Pending)
+        {
+            await SendMessageAsync(token, chatId, "⏳ Ожидайте одобрение администрации.", null, ct).ConfigureAwait(false);
+            return false;
+        }
+        if (wasUncontacted && user.Status is TelegramUserStatus.Approved or TelegramUserStatus.Admin)
+        {
+            await SendMessageAsync(token, chatId,
+                $"✅ Вас добавили на сервер <b>{Html(_settingsService.Settings.Server.ServerDisplayName)}</b>! Теперь вы будете получать уведомления. Нажмите /start, чтобы открыть меню.",
+                null, ct).ConfigureAwait(false);
+        }
+        return true;
+    }
+
+    /// <summary>Скачивает аватар пользователя Telegram в %AppData%\CraftHost\avatars (если есть фото профиля).</summary>
+    public async Task<string?> DownloadAvatarAsync(string token, long userId, CancellationToken ct = default)
+    {
+        if (_users == null) return null;
+        try
+        {
+            string dir = _users.AvatarDirectory;
+            string target = Path.Combine(dir, userId + ".jpg");
+            if (File.Exists(target) && new FileInfo(target).Length > 500) return target;
+            JsonElement photos = await CallAsync(token, "getUserProfilePhotos", new { user_id = userId, offset = 0, limit = 1 }, ct).ConfigureAwait(false);
+            if (!photos.TryGetProperty("total_count", out JsonElement total) || total.GetInt32() <= 0) return null;
+            if (!photos.TryGetProperty("photos", out JsonElement arr) || arr.ValueKind != JsonValueKind.Array || arr.GetArrayLength() == 0) return null;
+            JsonElement sizes = arr[0];
+            if (sizes.ValueKind != JsonValueKind.Array || sizes.GetArrayLength() == 0) return null;
+            string? fileId = sizes[sizes.GetArrayLength() - 1].TryGetProperty("file_id", out JsonElement fid) ? fid.GetString() : null;
+            if (string.IsNullOrWhiteSpace(fileId)) return null;
+            JsonElement fileInfo = await CallAsync(token, "getFile", new { file_id = fileId }, ct).ConfigureAwait(false);
+            string? filePath = fileInfo.TryGetProperty("file_path", out JsonElement fp) ? fp.GetString() : null;
+            if (string.IsNullOrWhiteSpace(filePath)) return null;
+            string baseUrl = _apiBase;
+            int idx = baseUrl.IndexOf("/bot", StringComparison.OrdinalIgnoreCase);
+            string fileUrl = (idx > 0 ? baseUrl[..idx] : "https://api.telegram.org") + "/file/bot" + token + "/" + filePath;
+            byte[] bytes = await _http.GetByteArrayAsync(fileUrl, ct).ConfigureAwait(false);
+            if (bytes.Length > 500)
+            {
+                await File.WriteAllBytesAsync(target, bytes, ct).ConfigureAwait(false);
+                return target;
+            }
+        }
+        catch { /* ignore */ }
+        return null;
+    }
+
+    /// <summary>Ищет пользователя Telegram по ID или @username через getChat (для ручного добавления в приложении).</summary>
+    public async Task<TelegramUser?> ResolveUserAsync(string query, CancellationToken ct = default)
+    {
+        string q = (query ?? "").Trim();
+        if (q.Length == 0) return null;
+        string token = (_settingsService.Settings.Telegram.BotToken ?? "").Trim();
+        if (token.Length == 0) return null;
+        bool numeric = long.TryParse(q, out long id);
+        string uname = q.TrimStart('@');
+        TelegramUser? known = _users == null ? null : numeric
+            ? _users.GetUser(id)
+            : _users.GetUsers().FirstOrDefault(u => !string.IsNullOrWhiteSpace(u.Username) && u.Username.Equals(uname, StringComparison.OrdinalIgnoreCase));
+        object chatId = numeric ? id : (q.StartsWith('@') ? q : "@" + q);
+        try
+        {
+            JsonElement res = await CallAsync(token, "getChat", new { chat_id = chatId }, ct).ConfigureAwait(false);
+            long resolvedId = res.TryGetProperty("id", out JsonElement idEl) ? idEl.GetInt64() : (numeric ? id : 0);
+            if (resolvedId == 0) return known;
+            string first = res.TryGetProperty("first_name", out JsonElement f) ? f.GetString() ?? "" : "";
+            string last = res.TryGetProperty("last_name", out JsonElement l) ? l.GetString() ?? "" : "";
+            string username = res.TryGetProperty("username", out JsonElement u) ? u.GetString() ?? "" : "";
+            string? avatar = await DownloadAvatarAsync(token, resolvedId, ct).ConfigureAwait(false);
+            if (known != null)
+            {
+                _users?.UpdateProfile(resolvedId, first, last, username);
+                if (!string.IsNullOrWhiteSpace(avatar)) _users?.SetAvatar(resolvedId, avatar);
+                return new TelegramUser
+                {
+                    Id = resolvedId, FirstName = first, LastName = last, Username = username,
+                    Status = known.Status, HasContacted = known.HasContacted,
+                    AvatarFile = !string.IsNullOrWhiteSpace(avatar) ? avatar : known.AvatarFile
+                };
+            }
+            return new TelegramUser
+            {
+                Id = resolvedId, FirstName = first, LastName = last, Username = username,
+                Status = TelegramUserStatus.Approved, HasContacted = true, AvatarFile = avatar ?? ""
+            };
+        }
+        catch
+        {
+            if (known != null)
+            {
+                if (string.IsNullOrWhiteSpace(known.AvatarFile))
+                {
+                    string? avatar = await DownloadAvatarAsync(token, known.Id, ct).ConfigureAwait(false);
+                    if (!string.IsNullOrWhiteSpace(avatar))
+                    {
+                        _users?.SetAvatar(known.Id, avatar);
+                        known.AvatarFile = avatar;
+                    }
+                }
+                return known;
+            }
+            if (numeric)
+            {
+                string? avatar = await DownloadAvatarAsync(token, id, ct).ConfigureAwait(false);
+                return new TelegramUser { Id = id, FirstName = "Пользователь " + id, Username = "", Status = TelegramUserStatus.Approved, HasContacted = false, AvatarFile = avatar ?? "" };
+            }
+            return null;
+        }
+    }
+
+    /// <summary>Обновляет аватар пользователя в фоне (если есть фото профиля).</summary>
+    public async Task RefreshAvatarAsync(long userId)
+    {
+        if (_users == null) return;
+        string token = (_telegram.BotToken ?? "").Trim();
+        if (token.Length == 0) return;
+        string? file = await DownloadAvatarAsync(token, userId).ConfigureAwait(false);
+        if (file != null) _users.SetAvatar(userId, file);
+    }
+
+    /// <summary>Отправляет текстовое сообщение пользователю по ID (например, при одобрении/блокировке).</summary>
+    public async Task<bool> SendTextToUserAsync(long userId, string text, CancellationToken ct = default)
+    {
+        string token = (_telegram.BotToken ?? "").Trim();
+        if (token.Length == 0) return false;
+        try
+        {
+            await SendMessageAsync(token, userId, text, null, ct).ConfigureAwait(false);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     /// <summary>Рассылает напоминание всем администраторам и получателям уведомлений. Возвращает число доставленных.</summary>
     public async Task<int> BroadcastToAllAsync(string text)
@@ -1609,6 +1785,7 @@ public sealed partial class TelegramBotService : IDisposable
         NotifyCrash = s.NotifyCrash,
         NotifyBackups = s.NotifyBackups,
         NotifyResourceAlerts = s.NotifyResourceAlerts,
+        NotifyAutoShutdown = s.NotifyAutoShutdown,
         CpuAlertThreshold = s.CpuAlertThreshold,
         RamAlertThreshold = s.RamAlertThreshold,
         AlertCooldownMinutes = s.AlertCooldownMinutes,
@@ -1618,8 +1795,6 @@ public sealed partial class TelegramBotService : IDisposable
         ProxyUsername = (s.ProxyUsername ?? "").Trim(),
         ProxyPassword = s.ProxyPassword ?? ""
     };
-
-    private bool IsAdmin(long id) => _telegram.AdminIds.Contains(id);
 
     private static int ParseLogCount(string arguments)
     {

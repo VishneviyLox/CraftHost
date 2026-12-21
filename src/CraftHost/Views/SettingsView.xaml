@@ -49,7 +49,7 @@
                                 <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ServerDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0"/>
                                 <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Обзор…" Command="{Binding BrowseFolderCommand}"/>
                             </Grid>
-                            <TextBlock Text="Здесь хранятся мир, server.properties, ядро и резервные копии. Можно указать уже существующий сервер." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
+                            <TextBlock Text="Папка сервера: мир, server.properties, ядро и резервные копии." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
 
                             <TextBlock Text="Название сервера в CraftHost" Style="{StaticResource LabelText}"/>
                             <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ServerDisplayName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,14"/>
@@ -67,7 +67,7 @@
                                     <TextBlock Text="&#xE72C;" FontFamily="{StaticResource IconFont}" FontSize="13"/>
                                 </Button>
                             </Grid>
-                            <TextBlock Text="Имя папки мира внутри папки сервера. В списке — папки с level.dat; если папки нет, сервер создаст новый мир. Выбор применяется после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+                            <TextBlock Text="Имя папки мира. Применяется после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
 
                             <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions>
@@ -125,7 +125,7 @@
                                 <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding JavaPath, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                                 <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Обзор…" Command="{Binding BrowseJavaCommand}"/>
                             </Grid>
-                            <TextBlock Text="CraftHost сам находит Java из .minecraft на дисках ПК. Для 1.20.5+ нужна Java 21, для 1.18–1.20.4 — Java 17, для 1.16.5 и ниже — Java 8. Скриптам Java не требуется." Style="{StaticResource HintText}" Margin="0,7,0,16"/>
+                            <TextBlock Text="Java для 1.20.5+ — 21, для 1.18–1.20.4 — 17, для 1.16.5 и ниже — 8." Style="{StaticResource HintText}" Margin="0,7,0,16"/>
 
                             <Grid Margin="0,0,0,8">
                                 <TextBlock Text="{Binding TotalRamText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
@@ -150,7 +150,7 @@
                                     <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding MaxMemoryText, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                             </Grid>
-                            <TextBlock Text="Максимум ОЗУ — это -Xmx сервера. Не выделяйте всю память ПК: Windows и приложению тоже нужна память. Для тяжёлых модпаков обычно нужно 6–10 ГБ." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+                            <TextBlock Text="Максимум ОЗУ для сервера (-Xmx). Не выделяйте всю память ПК." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
 
                             <TextBlock Text="Аргументы JVM (до -jar)" Style="{StaticResource LabelText}"/>
                             <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding JvmArguments, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="0,0,0,12"/>
@@ -167,7 +167,7 @@
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock Text="Параметры сервера" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                            <TextBlock Text="Записываются в server.properties. Применяются после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+                            <TextBlock Text="Применяются после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
 
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
@@ -223,7 +223,7 @@
                                 </StackPanel>
                             </Grid>
                             <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,12"
-                                       Text="Цвета сообщений сервера в чате Minecraft (команды /say из консоли, Telegram, планировщика и кнопок бота отправляются как цветной tellraw). Применяется сразу после сохранения настроек."/>
+                                       Text="Цвета сообщений сервера в чате Minecraft. Применяются сразу."/>
 
                             <Grid Margin="0,0,0,14">
                                 <Grid.ColumnDefinitions>
@@ -247,6 +247,51 @@
                                 </StackPanel>
                             </Button>
                             <TextBlock Text="{Binding PropertiesStatus}" Style="{StaticResource HintText}" Margin="0,9,0,0"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Автовыключение пустого сервера -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,4">
+                                <TextBlock Text="Автовыключение пустого сервера" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoShutdownEnabled, Mode=TwoWay}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,12"
+                                       Text="Выключает сервер, если на нём никого нет. Вход игрока отменяет выключение."/>
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="16"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="Пустое время до предупреждения" Style="{StaticResource LabelText}" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="130"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Style="{StaticResource ModernTextBox}" Text="{Binding AutoShutdownIdleValueText, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <ComboBox Grid.Column="2" Style="{StaticResource ModernComboBox}" ItemsSource="{Binding TimeUnits}" SelectedItem="{Binding SelectedIdleUnit}"/>
+                                    </Grid>
+                                    <TextBlock Text="Сколько сервер должен пустовать до предупреждения." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <TextBlock Text="Таймер до выключения после предупреждения" Style="{StaticResource LabelText}" TextWrapping="Wrap" Margin="0,0,0,5"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="8"/>
+                                            <ColumnDefinition Width="130"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Style="{StaticResource ModernTextBox}" Text="{Binding AutoShutdownCountdownValueText, UpdateSourceTrigger=PropertyChanged}"/>
+                                        <ComboBox Grid.Column="2" Style="{StaticResource ModernComboBox}" ItemsSource="{Binding TimeUnits}" SelectedItem="{Binding SelectedCountdownUnit}"/>
+                                    </Grid>
+                                    <TextBlock Text="Обратный отсчёт после предупреждения." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </Border>
 
@@ -297,14 +342,14 @@
                             <Grid Margin="0,0,0,11">
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Сворачивать в трей при закрытии" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="Сервер и Telegram-бот продолжат работать в фоне. Выход — через меню значка в трее." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                    <TextBlock Text="Сворачивать в трей при закрытии окна." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding MinimizeToTray}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
                             <Grid>
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Запускать вместе с Windows" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="Добавить CraftHost в автозагрузку (текущий пользователь) и стартовать свёрнутым в трей." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                    <TextBlock Text="Запускать CraftHost при входе в Windows." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding RunAtStartup}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
@@ -315,7 +360,7 @@
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
                             <TextBlock Text="Загрузка ядра" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                            <TextBlock Text="Скачайте серверное ядро нужной версии прямо в папку сервера. После загрузки оно автоматически подставится в настройки." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+                            <TextBlock Text="Загрузка ядра прямо в папку сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
 
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
@@ -347,7 +392,7 @@
                             </Button>
 
                             <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,16,0,13"/>
-                            <TextBlock Text="Forge, NeoForge и Quilt требуют официального установщика. Установите сервер в папку сервера и укажите run.bat или JAR — CraftHost поддерживает их напрямую (для современного Forge/NeoForge сам находит win_args.txt)." Style="{StaticResource HintText}" Margin="0,0,0,9"/>
+                            <TextBlock Text="Forge, NeoForge и Quilt устанавливаются официальным установщиком; укажите run.bat или JAR." Style="{StaticResource HintText}" Margin="0,0,0,9"/>
                             <WrapPanel>
                                 <Button Style="{StaticResource LinkButton}" Content="Forge ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://files.minecraftforge.net/net/minecraftforge/forge/" Margin="0,0,16,0"/>
                                 <Button Style="{StaticResource LinkButton}" Content="NeoForge ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://neoforged.net/" Margin="0,0,16,0"/>

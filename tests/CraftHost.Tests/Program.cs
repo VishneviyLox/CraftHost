@@ -4,6 +4,7 @@ using System.IO.Compression;
 using CraftHost.Infrastructure;
 using CraftHost.Models;
 using CraftHost.Services;
+using CraftHost.ViewModels;
 
 namespace CraftHost.Tests;
 
@@ -32,6 +33,8 @@ internal static class Program
             ("ItemCatalogService: поиск предметов с русскими названиями из lang", TestItemCatalogService),
             ("BanService: бан на срок/навсегда, список и разбан", TestBanService),
             ("SchedulerService: отложенная отправка в игру/Telegram и удаление", TestSchedulerService),
+            ("TelegramUserStore: заявки, роли, чёрный список, ручное добавление", TestTelegramUserStore),
+            ("CustomCommandService: генерация KubeJS-скрипта и действия", TestCustomCommandService),
             ("ServerManager: запуск скрипта, консоль, остановка", TestServerManagerScript),
             ("ServerManager: аварийное завершение и автоперезапуск", TestServerManagerCrash),
             ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
@@ -566,6 +569,7 @@ internal static class Program
         Assert(File.Exists(scriptPath), "admin script file exists");
         string script = File.ReadAllText(scriptPath);
         Assert(script.Contains("admin") && script.Contains("send") && script.Contains(ServerCommandHelper.AdminMessageMarker), "script registers /admin send and logs marker");
+        Assert(script.Contains("JsonIO.readString") && !script.Contains("Java.loadClass") && !script.Contains("java.nio.file"), "script reads blocked list via allowed JsonIO (KubeJS class filter)");
         Assert(!AdminCommandScript.EnsureInstalled(serverDir), "second install is a no-op");
         string plainDir = Path.Combine(temp.Path, "no-kubejs");
         Directory.CreateDirectory(plainDir);
@@ -765,6 +769,82 @@ internal static class Program
         catch (InvalidOperationException) { }
         try { scheduler.Add("x", DateTimeOffset.Now.AddMinutes(5), false, false); throw new Exception("no targets must fail"); }
         catch (InvalidOperationException) { }
+    }
+
+    private static Task TestTelegramUserStore()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out _, out _);
+        var store = new TelegramUserStore(env.Settings, env.Paths);
+        (TelegramUser u, bool isNew) = store.EnsureProfile(555, "Иван", "Петров", "ivan_test");
+        Assert(isNew && u.Status == TelegramUserStatus.Pending && u.DisplayName == "Иван Петров" && u.UsernameText == "@ivan_test", "new user pending: " + u.StatusText);
+        Assert(!store.IsAdmin(555), "pending user is not admin");
+        store.Approve(555);
+        Assert(store.GetStatus(555) == TelegramUserStatus.Approved && env.Settings.Settings.Telegram.NotificationChatIds.Contains(555), "approve adds recipient");
+        store.Promote(555);
+        Assert(store.IsAdmin(555) && env.Settings.Settings.Telegram.AdminIds.Contains(555), "promote adds admin");
+        store.Demote(555);
+        Assert(!store.IsAdmin(555) && store.GetStatus(555) == TelegramUserStatus.Approved && env.Settings.Settings.Telegram.NotificationChatIds.Contains(555), "demote returns recipient");
+        store.Block(555);
+        Assert(store.IsBlocked(555) && !env.Settings.Settings.Telegram.AdminIds.Contains(555) && !env.Settings.Settings.Telegram.NotificationChatIds.Contains(555), "block removes from lists");
+        store.Unblock(555);
+        Assert(store.GetStatus(555) == TelegramUserStatus.Approved, "unblock -> approved");
+        TelegramUser manual = store.AddManual(777, "Без", "Бота", "");
+        Assert(manual.Status == TelegramUserStatus.Approved && !manual.HasContacted && env.Settings.Settings.Telegram.NotificationChatIds.Contains(777), "manual add without contact");
+        var hidden = new TelegramUser { Id = 888, FirstName = "\u200b\u200c\u200d\u2060", Username = "hidden_name" };
+        Assert(hidden.DisplayName == "@hidden_name", "invisible first name falls back to @username: " + hidden.DisplayName);
+        TelegramUser manualContacted = store.AddManual(778, "Иван", "", "ivan", hasContacted: true);
+        Assert(manualContacted.HasContacted, "manual add with hasContacted keeps contact flag");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestCustomCommandService()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        Directory.CreateDirectory(Path.Combine(serverDir, "kubejs", "server_scripts"));
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder());
+        using var svc = new CustomCommandService(env.Settings, manager, env.Paths);
+        CustomCommandDef stop = svc.Save(new CustomCommandDef { Name = "server", Args = new List<string> { "stop" }, Description = "Выключить сервер", Action = "APP:STOP", Enabled = true });
+        string scriptPath = Path.Combine(serverDir, "kubejs", "server_scripts", "crafthost_custom_commands.js");
+        Assert(File.Exists(scriptPath), "custom commands script generated");
+        string script = File.ReadAllText(scriptPath);
+        Assert(script.Contains("Commands.literal('server')") && script.Contains("Commands.literal('stop')") && script.Contains("hasPermission(2)") && script.Contains(CustomCommandService.Marker), "stop preset registered for ops: " + script);
+        CustomCommandDef say = svc.Save(new CustomCommandDef { Name = "hello", Args = new List<string>(), Description = "Приветствие", Action = "say Привет", Enabled = true });
+        CustomCommandDef scriptCmd = svc.Save(new CustomCommandDef { Name = "customjs", Action = "SCRIPT:// my script\nconsole.info('hi')", Enabled = true });
+        script = File.ReadAllText(scriptPath);
+        Assert(script.Contains("Commands.literal('hello')") && !script.Contains("Commands.literal('customjs')"), "console command registered, script command not duplicated");
+        Assert(File.Exists(Path.Combine(serverDir, "kubejs", "server_scripts", $"crafthost_custom_{scriptCmd.Id:N}.js")), "uploaded script saved as separate KubeJS file");
+        svc.SetEnabled(say.Id, false);
+        script = File.ReadAllText(scriptPath);
+        Assert(!script.Contains("Commands.literal('hello')"), "disabled command excluded from script");
+        Assert(svc.Delete(stop.Id) && svc.GetCommands().Count == 2, "delete command");
+        try { svc.Save(new CustomCommandDef { Name = "bad name", Action = "say x" }); throw new Exception("name with space must fail"); }
+        catch (InvalidOperationException) { }
+        Assert(CustomCommandService.NormalizeAction("shutdown") == "APP:STOP", "alias shutdown -> APP:STOP");
+        Assert(CustomCommandService.NormalizeAction("shutdown_delay") == "APP:SHUTDOWN:60", "alias shutdown_delay -> APP:SHUTDOWN:60");
+        Assert(CustomCommandService.NormalizeAction("restart 30") == "APP:RESTART:30", "alias restart 30 -> APP:RESTART:30");
+        Assert(CustomCommandService.NormalizeAction("shutdown 15") == "APP:SHUTDOWN:15", "alias shutdown 15 -> APP:SHUTDOWN:15");
+        Assert(CustomCommandService.NormalizeAction("APP:rESTART") == "APP:RESTART:60", "APP:rESTART -> APP:RESTART:60");
+        Assert(CustomCommandService.NormalizeAction("APP:restart:25") == "APP:RESTART:25", "APP:restart:25 -> APP:RESTART:25");
+        Assert(CustomCommandService.NormalizeAction("APP:shutdown:10") == "APP:SHUTDOWN:10", "APP:shutdown:10 -> APP:SHUTDOWN:10");
+        Assert(CustomCommandService.NormalizeAction("APP:stop") == "APP:STOP", "APP:stop -> APP:STOP");
+        Assert(CustomCommandService.NormalizeAction("restartServer 45") == "APP:RESTART:45", "restartServer 45 -> APP:RESTART:45");
+        Assert(CustomCommandService.NormalizeAction("shutdownServer 20") == "APP:SHUTDOWN:20", "shutdownServer 20 -> APP:SHUTDOWN:20");
+        Assert(CustomCommandService.NormalizeAction("stopServer") == "APP:STOP", "stopServer -> APP:STOP");
+        Assert(CommandsViewModel.FriendlyActionInput("APP:RESTART:30") == "restartServer 30", "friendly input restartServer 30");
+        Assert(CommandsViewModel.FriendlyActionInput("APP:STOP") == "stopServer", "friendly input stopServer");
+        CustomCommandDef delayed = svc.Save(new CustomCommandDef { Name = "offlater", Args = new List<string> { "15" }, Description = "Выключить с задержкой", Action = "shutdown_delay", Enabled = true });
+        Assert(delayed.Action == "APP:SHUTDOWN:60", "normalized action saved: " + delayed.Action);
+        CustomActionPreset preset = svc.AddCustomAction("CMD:give Игрок minecraft:diamond 1", "");
+        Assert(preset.Description == "своё действие" && svc.GetCustomActions().Count == 1, "custom action added to dictionary");
+        svc.AddCustomAction("cmd:give Игрок minecraft:diamond 1", "выдать алмаз");
+        Assert(svc.GetCustomActions().Count == 1 && svc.GetCustomActions()[0].Description == "выдать алмаз", "custom action deduped and description updated");
+        Assert(svc.RemoveCustomAction("CMD:give Игрок minecraft:diamond 1") && svc.GetCustomActions().Count == 0, "custom action removed from dictionary");
+        try { svc.AddCustomAction("   ", null); throw new Exception("empty custom action must fail"); }
+        catch (InvalidOperationException) { }
+        return Task.CompletedTask;
     }
 
     private static async Task TestServerManagerScript()

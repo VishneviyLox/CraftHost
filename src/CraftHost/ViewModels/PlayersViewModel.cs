@@ -122,6 +122,11 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     private readonly ItemCatalogService _catalog;
     private readonly IDialogService _dialogs;
     private readonly SettingsService _settingsService;
+    private readonly PlayerVisualService _visuals;
+    private readonly Dictionary<string, ImageSource> _avatars = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _avatarLoading = new(StringComparer.OrdinalIgnoreCase);
+    private ImageSource? _characterImage;
+    private ImageSource? _selectedAvatar;
 
     private PlayerRecord? _selectedPlayer;
     private string _searchText = "";
@@ -261,6 +266,10 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     public bool SelectedIsBanned { get => _selectedIsBanned; private set { if (SetProperty(ref _selectedIsBanned, value)) { OnPropertyChanged(nameof(BanButtonText)); OnPropertyChanged(nameof(SelectedStatusText)); } } }
     public string SelectedBanInfo { get => _selectedBanInfo; private set { if (SetProperty(ref _selectedBanInfo, value)) OnPropertyChanged(nameof(HasSelectedBanInfo)); } }
     public bool HasSelectedBanInfo => !string.IsNullOrWhiteSpace(SelectedBanInfo);
+    public ImageSource? SelectedAvatar { get => _selectedAvatar; private set { if (SetProperty(ref _selectedAvatar, value)) OnPropertyChanged(nameof(HasSelectedAvatar)); } }
+    public bool HasSelectedAvatar => _selectedAvatar != null;
+    public ImageSource? CharacterImage { get => _characterImage; private set { if (SetProperty(ref _characterImage, value)) OnPropertyChanged(nameof(HasCharacterImage)); } }
+    public bool HasCharacterImage => _characterImage != null;
 
     public bool SelectedAdminSendBlocked
     {
@@ -337,7 +346,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     public RelayCommand<PlayerRecord> UnbanPlayerCommand { get; }
     public AsyncRelayCommand DeletePlayerCommand { get; }
 
-    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, BanService bans, ItemIconService itemIcons, ItemCatalogService catalog, IDialogService dialogs, SettingsService settingsService)
+    public PlayersViewModel(MainViewModel main, ServerManager server, PlayerService players, BanService bans, ItemIconService itemIcons, ItemCatalogService catalog, IDialogService dialogs, SettingsService settingsService, PlayerVisualService visuals)
     {
         _main = main;
         _server = server;
@@ -347,6 +356,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         _catalog = catalog;
         _dialogs = dialogs;
         _settingsService = settingsService;
+        _visuals = visuals;
         _pickerDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
         _pickerDebounce.Tick += async (_, _) =>
         {
@@ -415,7 +425,16 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             filtered = filtered.Where(p => p.Name.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase) || p.Uuid.Contains(SearchText.Trim(), StringComparison.OrdinalIgnoreCase));
 
         Players.Clear();
-        foreach (PlayerRecord p in filtered) Players.Add(p);
+        foreach (PlayerRecord p in filtered)
+        {
+            if (_avatars.TryGetValue(p.Name, out ImageSource? cached)) p.Avatar = cached;
+            else if (!_avatarLoading.Contains(p.Name))
+            {
+                _avatarLoading.Add(p.Name);
+                _ = LoadAvatarAsync(p.Name);
+            }
+            Players.Add(p);
+        }
         OnPropertyChanged(nameof(HasPlayers));
         OnPropertyChanged(nameof(BannedListHeader));
 
@@ -457,6 +476,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
         SelectedIsOnline = p.IsOnline;
         SelectedIsBanned = p.IsBanned;
+        SelectedAvatar = p.Avatar;
         SelectedBanInfo = p.IsBanned ? p.BanInfoText : "";
         _suppressAdminSendBlock = true;
         SelectedAdminSendBlocked = p.AdminSendBlocked;
@@ -475,6 +495,53 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         SelectedFoodText = p.HasData ? p.FoodLevel.ToString() : "—";
         SelectedGameMode = p.GameType switch { 1 => "creative", 2 => "adventure", 3 => "spectator", _ => "survival" };
         RefreshCommands();
+    }
+
+    private async Task LoadAvatarAsync(string name)
+    {
+        ImageSource? img = await _visuals.GetAvatarAsync(name);
+        Application.Current?.Dispatcher.BeginInvoke(() =>
+        {
+            _avatarLoading.Remove(name);
+            if (img != null)
+            {
+                _avatars[name] = img;
+                Refresh();
+            }
+        });
+    }
+
+    private async Task LoadCharacterAsync(string name)
+    {
+        ImageSource? img = await _visuals.GetBodyAsync(name);
+        Application.Current?.Dispatcher.BeginInvoke(() => CharacterImage = img);
+    }
+
+    /// <summary>Перетаскивание предмета: в пустой слот — перенос, в занятый — обмен местами.</summary>
+    public void SwapSlots(InventorySlotViewModel source, InventorySlotViewModel target)
+    {
+        if (ReferenceEquals(source, target)) return;
+        bool sHas = source.HasItem;
+        string sId = source.ItemId, sDesc = source.Description, sName = source.DisplayName;
+        int sCnt = source.Count;
+        ImageSource? sIcon = source.Icon;
+        if (target.HasItem)
+        {
+            string tId = target.ItemId, tDesc = target.Description, tName = target.DisplayName;
+            int tCnt = target.Count;
+            ImageSource? tIcon = target.Icon;
+            source.SetItem(tId, tCnt, tIcon, tDesc, tName);
+            target.SetItem(sId, sCnt, sIcon, sDesc, sName);
+        }
+        else
+        {
+            if (!sHas) return;
+            target.SetItem(sId, sCnt, sIcon, sDesc, sName);
+            source.Clear();
+        }
+        SelectSlot(target);
+        RefreshInventoryCommands();
+        InventoryStatusText = $"Слоты {source.Slot} и {target.Slot} обновлены (перетаскивание). Не забудьте сохранить инвентарь.";
     }
 
     private void RefreshCommands()
@@ -755,7 +822,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ItemSearchText));
             await RunItemSearchAsync();
             InventoryStatusText = $"Предметов: {data.Items.Count}. Нажмите на слот, чтобы изменить или удалить предмет (ПКМ — быстрые действия), либо найдите предмет в поиске и добавьте его в пустой слот. Иконки и названия берутся из ресурсов сборки.";
+            CharacterImage = null;
             IsInventoryOpen = true;
+            _ = LoadCharacterAsync(data.Name);
         }
         catch (Exception ex)
         {

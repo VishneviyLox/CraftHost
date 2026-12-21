@@ -12,6 +12,8 @@ public partial class PlayersView : UserControl
 {
     private PlayersViewModel? _viewModel;
     private InventorySlotViewModel? _hoveredSlot;
+    private Point _dragStartPoint;
+    private InventorySlotViewModel? _dragSlot;
 
     public PlayersView()
     {
@@ -80,6 +82,38 @@ public partial class PlayersView : UserControl
         _hoveredSlot = null;
         ItemHoverCard.Visibility = Visibility.Collapsed;
         ItemHoverCard.BeginAnimation(OpacityProperty, null);
+    }
+
+    private void OnSlotPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _dragStartPoint = e.GetPosition(this);
+        _dragSlot = SlotFromSender(sender);
+    }
+
+    private void OnSlotPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _dragSlot == null || !_dragSlot.HasItem) return;
+        Point pos = e.GetPosition(this);
+        if (Math.Abs(pos.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(pos.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+        InventorySlotViewModel source = _dragSlot;
+        _dragSlot = null;
+        HideHoverCardImmediately();
+        if (sender is DependencyObject dep) DragDrop.DoDragDrop(dep, new DataObject(typeof(InventorySlotViewModel), source), DragDropEffects.Move);
+    }
+
+    private void OnSlotDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(typeof(InventorySlotViewModel)) ? DragDropEffects.Move : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnSlotDrop(object sender, DragEventArgs e)
+    {
+        if (_viewModel == null || SlotFromSender(sender) is not { } target) return;
+        if (e.Data.GetData(typeof(InventorySlotViewModel)) is not InventorySlotViewModel source) return;
+        e.Handled = true;
+        _viewModel.SwapSlots(source, target);
     }
 
     private void OnSlotRightClick(object sender, MouseButtonEventArgs e)

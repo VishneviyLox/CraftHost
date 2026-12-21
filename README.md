@@ -1,6 +1,6 @@
 ﻿# CraftHost
 
-[![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.6.2.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.6.2/CraftHost-Setup-1.6.2.exe)
+[![Скачать установщик](https://img.shields.io/badge/Скачать-CraftHost--Setup--1.7.0.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/VishneviyLox/CraftHost/releases/download/v1.7.0/CraftHost-Setup-1.7.0.exe)
 
 **CraftHost** — приложение для Windows, которое превращает ваш ПК в удобный хостинг Minecraft-сервера: запуск и остановка сервера, мониторинг ресурсов, консоль, резервные копии, настройка `server.properties`, вкладка игроков с инвентарём «как в игре», карта мира BlueMap и Telegram-бот для удалённого управления.
 
@@ -33,7 +33,7 @@
 
 ## Установка
 
-1. Скачайте установщик: **[CraftHost-Setup-1.6.2.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.6.2/CraftHost-Setup-1.6.2.exe)** (около 50 МБ).
+1. Скачайте установщик: **[CraftHost-Setup-1.7.0.exe](https://github.com/VishneviyLox/CraftHost/releases/download/v1.7.0/CraftHost-Setup-1.7.0.exe)** (около 50 МБ).
 2. Запустите файл. Права администратора не требуются: приложение ставится в `%LOCALAPPDATA%\Programs\CraftHost`.
 3. При предупреждении Windows SmartScreen («Неизвестный издатель») нажмите **«Подробнее» → «Выполнить в любом случае»** — установщик не подписан платным сертификатом.
 4. Выберите, создавать ли ярлык на рабочем столе (ярлык в меню «Пуск» создаётся всегда), и нажмите **«Установить»**.
@@ -403,7 +403,7 @@ powershell -ExecutionPolicy Bypass -File scripts\publish.ps1
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\CraftHost.iss
 ```
 
-Готовый установщик появится в `dist\installer\CraftHost-Setup-1.6.2.exe`.
+Готовый установщик появится в `dist\installer\CraftHost-Setup-1.7.0.exe`.
 
 ---
 
@@ -432,13 +432,14 @@ CraftHost/
 │  ├─ ViewModels/                   Main, Dashboard, Players, Console, Settings, Backups, Telegram
 │  ├─ Views/                        WPF-страницы и диалоги
 │  └─ Resources/                    тёмная тема и стили
-├─ tests/CraftHost.Tests/           консольный тест-раннер (19 базовых тестов)
+├─ tests/CraftHost.Tests/           консольный тест-раннер (21 тест)
 └─ docs/screenshots/                скриншоты для документации
 ```
 
 ---
 
 Minecraft — торговая марка Mojang Synergies AB / Microsoft. CraftHost не связан с Mojang/Microsoft и не включает файлы Minecraft; ядра загружаются из официальных источников.
+
 
 
 

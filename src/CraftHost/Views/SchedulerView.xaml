@@ -12,7 +12,7 @@
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="Планировщик задач" Style="{StaticResource PageTitle}"/>
-                <TextBlock Text="Напоминания в чат Minecraft и/или в Telegram. После отправки задача автоматически исчезает из списка." Style="{StaticResource PageSubtitle}"/>
+                <TextBlock Text="Отложенные сообщения в Minecraft и Telegram." Style="{StaticResource PageSubtitle}"/>
             </StackPanel>
             <Border Style="{StaticResource InnerCard}" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="12,7">
                 <TextBlock Text="{Binding ClockText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -41,7 +41,7 @@
                     <TextBlock Text="{Binding ValidationText}" Foreground="{StaticResource DangerBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
                                Visibility="{Binding HasValidation, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
-                               Text="В Minecraft сообщение приходит как [Server] (золотой префикс, жёлтый текст). В Telegram — всем администраторам и получателям уведомлений. Если в момент отправки сервер остановлен, сообщение в игру будет пропущено."/>
+                               Text="В Minecraft — от имени сервера, в Telegram — администраторам и получателям уведомлений."/>
                 </StackPanel>
 
                 <StackPanel Grid.Column="2">
@@ -132,7 +132,7 @@
                                 <TextBlock Text="&#xE823;" FontFamily="{StaticResource IconFont}" FontSize="26" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock Text="Задач пока нет" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,12,0,0"/>
-                            <TextBlock Text="Заполните сообщение и время выше и нажмите «Добавить задачу». Напоминание придёт в Minecraft и/или Telegram, после чего исчезнет из списка." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520" Margin="0,5,0,0"/>
+                            <TextBlock Text="Заполните сообщение и время выше." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520" Margin="0,5,0,0"/>
                         </StackPanel>
                     </Grid>
                 </ScrollViewer>

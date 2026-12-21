@@ -15,8 +15,6 @@ public static class AdminCommandScript
 // Файл устанавливается приложением CraftHost автоматически; изменения могут быть перезаписаны.
 ServerEvents.commandRegistry(event => {
   const { commands: Commands, arguments: Arguments } = event
-  const Files = Java.loadClass('java.nio.file.Files')
-  const Paths = Java.loadClass('java.nio.file.Paths')
   event.register(
     Commands.literal('admin')
       .then(Commands.literal('send')
@@ -29,9 +27,9 @@ ServerEvents.commandRegistry(event => {
             const name = String(player.username)
             // Игрокам из списка crafthost/admin-send-blocked.txt (галочка в CraftHost) /admin send запрещён.
             try {
-              const blockedPath = Paths.get('crafthost/admin-send-blocked.txt')
-              if (Files.exists(blockedPath)) {
-                const lines = String(Files.readString(blockedPath)).split('\n')
+              const text = JsonIO.readString('crafthost/admin-send-blocked.txt')
+              if (text) {
+                const lines = String(text).split('\n')
                 for (let i = 0; i < lines.length; i++) {
                   if (String(lines[i]).trim().toLowerCase() === name.toLowerCase()) {
                     player.tell('§cВам запрещено писать администраторам через /admin send.')

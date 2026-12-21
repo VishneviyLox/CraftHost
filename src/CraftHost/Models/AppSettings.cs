@@ -59,6 +59,7 @@ public sealed class TelegramSettings
     public bool NotifyCrash { get; set; } = true;
     public bool NotifyBackups { get; set; } = true;
     public bool NotifyResourceAlerts { get; set; } = false;
+    public bool NotifyAutoShutdown { get; set; } = true;
     public int CpuAlertThreshold { get; set; } = 90;
     public int RamAlertThreshold { get; set; } = 92;
     public int AlertCooldownMinutes { get; set; } = 10;
@@ -93,4 +94,16 @@ public sealed class AppPreferences
 
     /// <summary>Цвет текста сообщений сервера в Minecraft (tellraw).</summary>
     public string ServerMessageTextColor { get; set; } = "yellow";
+
+    // Автовыключение пустого сервера
+    public bool AutoShutdownEnabled { get; set; } = false;
+    public int AutoShutdownIdleMinutes { get; set; } = 10;
+    public int AutoShutdownIdleSeconds { get; set; } = 600;
+    public int AutoShutdownCountdownSeconds { get; set; } = 60;
+
+    // Лимиты ресурсов, выделенных серверу (мониторинг только в их пределах)
+    public int CpuLimitPercent { get; set; } = 30;
+    public int RamLimitGb { get; set; } = 12;
+    public int DiskLimitGb { get; set; } = 50;
+    public int NetworkLimitMbps { get; set; } = 50;
 }

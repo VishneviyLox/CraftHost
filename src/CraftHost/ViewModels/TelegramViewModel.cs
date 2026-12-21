@@ -14,6 +14,9 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
     private readonly SettingsService _settingsService;
     private readonly TelegramBotService _bot;
     private readonly IDialogService _dialogs;
+    private readonly TelegramUsersViewModel _usersViewModel;
+    public TelegramUsersViewModel Users => _usersViewModel;
+    public bool NotifyAutoShutdown { get; set; }
 
     private bool _enabled;
     private string _botToken = "";
@@ -102,12 +105,13 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand TestConnectionCommand { get; }
     public RelayCommand ClearLogCommand { get; }
 
-    public TelegramViewModel(MainViewModel main, SettingsService settingsService, TelegramBotService bot, IDialogService dialogs)
+    public TelegramViewModel(MainViewModel main, SettingsService settingsService, TelegramBotService bot, IDialogService dialogs, TelegramUserStore users, BlueMapService blueMap)
     {
         _main = main;
         _settingsService = settingsService;
         _bot = bot;
         _dialogs = dialogs;
+        _usersViewModel = new TelegramUsersViewModel(main, users, bot, dialogs);
 
         SaveAndApplyCommand = new AsyncRelayCommand(SaveAndApplyAsync);
         TestConnectionCommand = new AsyncRelayCommand(TestConnectionAsync, () => !IsTesting);
@@ -140,6 +144,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
         NotifyCrash = t.NotifyCrash;
         NotifyBackups = t.NotifyBackups;
         NotifyResourceAlerts = t.NotifyResourceAlerts;
+        NotifyAutoShutdown = t.NotifyAutoShutdown;
         CpuThresholdText = t.CpuAlertThreshold.ToString();
         RamThresholdText = t.RamAlertThreshold.ToString();
         CooldownText = t.AlertCooldownMinutes.ToString();
@@ -178,8 +183,10 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
         adminIds = new List<long>();
         notificationIds = new List<long>();
 
-        if (!TryParseIdList(AdminIdsText, "ID администраторов", out adminIds, out error)) return false;
-        if (!TryParseIdList(NotificationIdsText, "ID для уведомлений", out notificationIds, out error)) return false;
+        // Списки администраторов и получателей управляются через карточки пользователей (TelegramUserStore),
+        // поля ручного ввода ID из интерфейса убраны — сохраняем актуальные списки из настроек как есть.
+        adminIds = _settingsService.Settings.Telegram.AdminIds.ToList();
+        notificationIds = _settingsService.Settings.Telegram.NotificationChatIds.ToList();
 
         string token = (BotToken ?? "").Trim();
         if (Enabled && string.IsNullOrWhiteSpace(token))
@@ -280,6 +287,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
         t.NotifyCrash = NotifyCrash;
         t.NotifyBackups = NotifyBackups;
         t.NotifyResourceAlerts = NotifyResourceAlerts;
+        t.NotifyAutoShutdown = NotifyAutoShutdown;
         t.CpuAlertThreshold = int.Parse(CpuThresholdText.Trim());
         t.RamAlertThreshold = int.Parse(RamThresholdText.Trim());
         t.AlertCooldownMinutes = int.Parse(CooldownText.Trim());
@@ -366,5 +374,6 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
     {
         _bot.StatusChanged -= OnBotStatusChanged;
         _bot.BotLog -= OnBotLog;
+        _usersViewModel.Dispose();
     }
 }

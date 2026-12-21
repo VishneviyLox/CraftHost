@@ -58,7 +58,7 @@
                                 <Button Style="{StaticResource SecondaryButton}" Content="⟲ Сброс" Margin="6,0,0,0" Padding="10,5" FontSize="12" Click="ResetView_Click" ToolTip="Вернуть исходный вид карты"/>
                                 <Button Style="{StaticResource SecondaryButton}" Content="↻ Обновить" Margin="6,0,0,0" Padding="10,5" FontSize="12" Click="ReloadView_Click" ToolTip="Перезагрузить карту"/>
                             </StackPanel>
-                            <TextBlock Text="Колесо мыши — зум · перетаскивание — перемещение · карта на паузе, когда окно неактивно" Style="{StaticResource HintText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,4,0" TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="Колесо мыши — зум · перетаскивание — перемещение" Style="{StaticResource HintText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,4,0" TextTrimming="CharacterEllipsis"/>
                         </Grid>
                     </Border>
 
@@ -72,7 +72,7 @@
                                 <TextBlock Text="&#xE81D;" FontFamily="{StaticResource IconFont}" FontSize="30" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Border>
                             <TextBlock x:Name="PlaceholderTitle" Text="Карта не открыта" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" Margin="0,14,0,0"/>
-                            <TextBlock x:Name="PlaceholderText" Text="Запустите сервер и нажмите «Открыть карту» — веб-карта BlueMap появится здесь и займёт всю вкладку. Пока карта закрыта или окно неактивно, WebView2 не запускается и не расходует память." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="580" Margin="0,6,0,0"/>
+                            <TextBlock x:Name="PlaceholderText" Text="Запустите сервер и нажмите «Открыть карту»." Style="{StaticResource HintText}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="580" Margin="0,6,0,0"/>
                             <TextBlock Text="{Binding MapMessage}" Foreground="{StaticResource WarningBrush}" FontSize="12" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="620" Margin="0,12,0,0"
                                        Visibility="{Binding HasMapMessage, Converter={StaticResource BoolToVis}}"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,16,0,0">
@@ -119,7 +119,7 @@
                             <StackPanel>
                                 <TextBlock Text="Оптимизация ресурсов" Style="{StaticResource CardTitle}" FontSize="13.5"/>
                                 <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,4,0,8"
-                                           Text="BlueMap рендерит карту внутри сервера и расходует CPU, RAM и диск. Профиль меняет число потоков рендера, края чанков и HD-слои, включает accept-download. Применяется после перезапуска сервера."/>
+                                           Text="Профиль меняет нагрузку рендера. Применяется после перезапуска сервера."/>
                                 <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyEconomyCommand}" Content="Экономный — 1 поток, минимум нагрузки" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,0,6" Padding="10,7" FontSize="12"/>
                                 <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyBalancedCommand}" Content="Сбалансированный — 2 потока, HD-слои" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Margin="0,0,0,6" Padding="10,7" FontSize="12"/>
                                 <Button Style="{StaticResource SecondaryButton}" Command="{Binding ApplyMaxCommand}" Content="Максимум — половина ядер, полное качество" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7" FontSize="12"/>
@@ -131,14 +131,14 @@
                             <StackPanel>
                                 <CheckBox Style="{StaticResource ModernCheckBox}" IsChecked="{Binding PauseRenderWhenClosed, Mode=TwoWay}" Content="Пауза рендера, когда карта не открыта" FontSize="12.5" FontWeight="SemiBold"/>
                                 <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0"
-                                           Text="Когда карта закрыта, вкладка неактивна или окно CraftHost свёрнуто/не в фокусе, приложение отправляет серверу /bluemap stop — BlueMap перестаёт грузить CPU и рендерить. При открытии карты отправляется /bluemap start. Отключите, если друзья смотрят карту в браузере без CraftHost."/>
+                                           Text="Останавливать рендер BlueMap, когда карта закрыта или окно неактивно. Включите, если друзья смотрят карту в браузере."/>
                             </StackPanel>
                         </Border>
 
                         <TextBlock Text="{Binding ConfigSummary}" FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,10,0,0"
                                    Visibility="{Binding ConfigSummary, Converter={StaticResource NullToVis}}"/>
                         <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"
-                                   Text="Игрокам ничего устанавливать не нужно: карта открывается в этой вкладке или в браузере. Для друзей откройте входящий TCP-порт карты (по умолчанию 8100) в брандмауэре."/>
+                                   Text="Для доступа друзей откройте порт карты (по умолчанию 8100) в брандмауэре."/>
                     </StackPanel>
                 </ScrollViewer>
             </Border>

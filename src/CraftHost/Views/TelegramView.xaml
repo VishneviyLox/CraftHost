@@ -32,7 +32,7 @@
                     <StackPanel Grid.Column="1" Margin="15,0,16,0" VerticalAlignment="Center">
                         <TextBlock Text="{Binding BotStatus, Converter={StaticResource BotStatusToText}}" FontFamily="{StaticResource DisplayFont}" FontSize="17" FontWeight="SemiBold" Foreground="{Binding BotStatus, Converter={StaticResource BotStatusToBrush}}"/>
                         <TextBlock Text="{Binding StatusDetail}" FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="Бот работает, пока запущено CraftHost. Окно можно свернуть в трей — сервер и бот продолжат работать." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                        <TextBlock Text="Бот работает, пока запущен CraftHost." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
                     </StackPanel>
                     <Border Grid.Column="2" Background="#0D1B25" BorderBrush="#1D3541" BorderThickness="1" CornerRadius="11" Padding="13,9" VerticalAlignment="Center">
                         <StackPanel>
@@ -58,7 +58,7 @@
                             <Grid Margin="0,0,0,16">
                                 <StackPanel Margin="0,0,70,0">
                                     <TextBlock Text="Включить Telegram-бота" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="После сохранения бот подключится к Telegram и начнёт принимать команды." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                    <TextBlock Text="После сохранения бот подключится к Telegram." FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0" TextWrapping="Wrap"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding Enabled}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
@@ -72,7 +72,7 @@
                                 <CheckBox x:Name="ShowTokenCheck" Style="{StaticResource ModernCheckBox}" Content="Показать токен" FontSize="12" Checked="OnShowTokenChanged" Unchecked="OnShowTokenChanged"/>
                                 <Button Style="{StaticResource LinkButton}" Content="Открыть @BotFather →" HorizontalAlignment="Right" Click="OnOpenBotFather"/>
                             </Grid>
-                            <TextBlock Text="Создайте бота командой /newbot в @BotFather и скопируйте токен. В settings.json токен хранится зашифрованным (Windows DPAPI)." Style="{StaticResource HintText}" Margin="0,8,0,16"/>
+                            <TextBlock Text="Создайте бота через @BotFather (/newbot) и скопируйте токен." Style="{StaticResource HintText}" Margin="0,8,0,16"/>
 
                             <TextBlock Text="Прокси для Telegram Bot API (необязательно)" Style="{StaticResource LabelText}"/>
                             <Grid Margin="0,0,0,8">
@@ -106,15 +106,10 @@
                                     <PasswordBox x:Name="ProxyPasswordBox" Style="{StaticResource ModernPasswordBox}" PasswordChanged="OnProxyPasswordChanged"/>
                                 </StackPanel>
                             </Grid>
-                            <TextBlock Text="При «Без прокси» CraftHost сам пробует резервный IP Telegram (149.154.167.220), если основной адрес api.telegram.org заблокирован. TgWsProxy (MTProto, порт 1443) для Bot API не подходит — он проксирует только клиент Telegram. Прокси (SOCKS5/HTTP) нужен, только если заблокированы и резервные IP; подойдёт VPN с локальным прокси-портом (v2rayN, Nekoray, Hiddify, Clash и т.п.). Пароль прокси хранится зашифрованным (DPAPI)." Style="{StaticResource HintText}" Margin="0,0,0,16"/>
+                            <TextBlock Text="Без прокси CraftHost сам использует резервные IP Telegram. SOCKS5/HTTP-прокси нужен, только если они недоступны." Style="{StaticResource HintText}" Margin="0,0,0,16"/>
 
-                            <TextBlock Text="ID администраторов" Style="{StaticResource LabelText}"/>
-                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding AdminIdsText, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12.5"/>
-                            <TextBlock Text="Числа через запятую. Только эти пользователи могут управлять сервером. Узнать свой ID: отправьте боту команду /id." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
-
-                            <TextBlock Text="ID получателей уведомлений — друзья или канал (необязательно)" Style="{StaticResource LabelText}"/>
-                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NotificationIdsText, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12.5"/>
-                            <TextBlock Text="Эти чаты получают уведомления о запуске, остановке, игроках и бэкапах, но не могут управлять сервером. Если оставить поле пустым, уведомления получают только администраторы. Для канала укажите его ID (начинается с -100…) и добавьте бота администратором канала." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
+                            <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,0,0,14"
+                                       Text="Администраторы и получатели уведомлений управляются через карточки в разделе «Пользователи Telegram» ниже."/>
 
                             <Button Style="{StaticResource SecondaryButton}" Command="{Binding TestConnectionCommand}" HorizontalAlignment="Left">
                                 <StackPanel Orientation="Horizontal">
@@ -125,10 +120,130 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Пользователи Telegram -->
+                    <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <Grid>
+                                <StackPanel>
+                                    <TextBlock Text="Пользователи Telegram" Style="{StaticResource SectionTitle}"/>
+                                    <TextBlock Text="Заявки, пользователи, администраторы и чёрный список." Style="{StaticResource HintText}" Margin="0,4,0,10"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <WrapPanel Margin="0,0,0,10">
+                                <Button Style="{StaticResource SecondaryButton}" Content="Все" Command="{Binding Users.SetFilterCommand}" CommandParameter="all" Margin="0,0,8,6" Padding="12,6" FontSize="12"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="{Binding Users.PendingTabText}" Command="{Binding Users.SetFilterCommand}" CommandParameter="pending" Margin="0,0,8,6" Padding="12,6" FontSize="12"/>
+                                <Button Style="{StaticResource SecondaryButton}" Content="Заблокированные" Command="{Binding Users.SetFilterCommand}" CommandParameter="blocked" Margin="0,0,8,6" Padding="12,6" FontSize="12"/>
+                            </WrapPanel>
+
+                            <Grid Margin="0,0,0,10">
+                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding Users.SearchText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="12,7" FontSize="12.5"/>
+                                <TextBlock Text="Поиск по имени, @username или ID…" Foreground="{StaticResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="14,0,0,0" IsHitTestVisible="False"
+                                           Visibility="{Binding Users.SearchText, Converter={StaticResource NullToVis}, ConverterParameter=Invert}"/>
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding Users.FilteredUsers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Style="{StaticResource InnerCard}" Padding="12,10" Margin="0,0,0,8">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Grid Grid.Column="0" Width="44" Height="44" VerticalAlignment="Center" Margin="0,0,12,0">
+                                                    <Border CornerRadius="22" Background="{Binding Background}" ClipToBounds="True">
+                                                        <Image Source="{Binding Avatar}" Stretch="UniformToFill" Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVis}}"/>
+                                                    </Border>
+                                                    <Border CornerRadius="22" Background="{Binding Background}" Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                        <TextBlock Text="{Binding Initial}" FontSize="18" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                    </Border>
+                                                </Grid>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0">
+                                                        <Run Text="{Binding UsernameText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding StatusText, Mode=OneWay}"/><Run Text=" · ID "/><Run Text="{Binding Id, Mode=OneWay}"/>
+                                                    </TextBlock>
+                                                    <TextBlock Text="⚠️ Ещё не писал боту — должен нажать /start, чтобы получать сообщения" FontSize="11" Foreground="{StaticResource WarningBrush}" Margin="0,3,0,0"
+                                                               Visibility="{Binding ShowWarning, Converter={StaticResource BoolToVis}}"/>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                                    <Button Style="{StaticResource PrimaryButton}" Content="✅ Одобрить" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                            Visibility="{Binding IsPending, Converter={StaticResource BoolToVis}}"
+                                                            Command="{Binding DataContext.Users.ApproveCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                    <Button Style="{StaticResource SecondaryButton}" Content="❌ Отклонить" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                            Visibility="{Binding IsPending, Converter={StaticResource BoolToVis}}"
+                                                            Command="{Binding DataContext.Users.DenyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                    <Button Style="{StaticResource SecondaryButton}" Content="⭐ Сделать админом" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                            Visibility="{Binding IsApproved, Converter={StaticResource BoolToVis}}"
+                                                            Command="{Binding DataContext.Users.PromoteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                    <Button Style="{StaticResource SecondaryButton}" Content="👤 Снять админа" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                            Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}"
+                                                            Command="{Binding DataContext.Users.DemoteCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                    <Button Style="{StaticResource DangerButton}" Content="🚫 Заблокировать" Padding="10,5" FontSize="11.5" Margin="0,0,6,0"
+                                                            Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}"
+                                                            Command="{Binding DataContext.Users.BlockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                    <Button Style="{StaticResource SecondaryButton}" Content="♻️ Разблокировать" Padding="10,5" FontSize="11.5"
+                                                            Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVis}}"
+                                                            Command="{Binding DataContext.Users.UnblockCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}"/>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="Пользователей пока нет. Добавьте вручную по ID или @username ниже." Style="{StaticResource HintText}" Margin="0,4,0,8"
+                                       Visibility="{Binding Users.HasNoUsers, Converter={StaticResource BoolToVis}}"/>
+
+                            <Border Style="{StaticResource InnerCard}" Padding="12,10" Margin="0,4,0,0">
+                                <StackPanel>
+                                    <TextBlock Text="Добавить пользователя вручную" Style="{StaticResource CardTitle}" FontSize="13.5"/>
+                                    <TextBlock Text="Введите ID или @username. Пользователь должен хотя бы раз нажать /start в боте." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBox Grid.Column="0" Style="{StaticResource ModernTextBox}" Text="{Binding Users.SearchUserIdText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="12,7" FontSize="12.5" Margin="0,0,8,0"/>
+                                        <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="🔍 Найти" Command="{Binding Users.SearchUserCommand}" Padding="12,6"/>
+                                    </Grid>
+                                    <TextBlock Text="{Binding Users.LookupStatus}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0"
+                                               Visibility="{Binding Users.HasLookupStatus, Converter={StaticResource BoolToVis}}"/>
+                                    <Border Background="#0E1822" CornerRadius="10" Padding="10,8" Margin="0,8,0,0" BorderBrush="{StaticResource BorderLightBrush}" BorderThickness="1"
+                                            Visibility="{Binding Users.HasFoundUser, Converter={StaticResource BoolToVis}}">
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <Grid Grid.Column="0" Width="38" Height="38" VerticalAlignment="Center" Margin="0,0,10,0">
+                                                <Border CornerRadius="19" Background="{Binding Users.FoundUser.Background}" ClipToBounds="True">
+                                                    <Image Source="{Binding Users.FoundUser.Avatar}" Stretch="UniformToFill" Visibility="{Binding Users.FoundUser.HasAvatar, Converter={StaticResource BoolToVis}}"/>
+                                                </Border>
+                                                <Border CornerRadius="19" Background="{Binding Users.FoundUser.Background}" Visibility="{Binding Users.FoundUser.HasAvatar, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                    <TextBlock Text="{Binding Users.FoundUser.Initial}" FontSize="15" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </Grid>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Users.FoundUser.DisplayName}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
+                                                <TextBlock Text="{Binding Users.FoundUser.UsernameText}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Content="➕ Добавить" Command="{Binding Users.AddFoundUserCommand}" Padding="12,6" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </Border>
+                                    <TextBlock Text="{Binding Users.AddStatus}" Foreground="{StaticResource AccentBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0"
+                                               Visibility="{Binding Users.HasAddStatus, Converter={StaticResource BoolToVis}}"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
                             <TextBlock Text="Уведомления" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
-                            <TextBlock Text="Сообщения приходят администраторам и получателям из поля «ID для уведомлений»." Style="{StaticResource HintText}" Margin="0,0,0,12"/>
+                            <TextBlock Text="Сообщения приходят администраторам и получателям уведомлений." Style="{StaticResource HintText}" Margin="0,0,0,12"/>
 
                             <Grid Margin="0,0,0,11">
                                 <StackPanel Margin="0,0,60,0">
@@ -165,6 +280,13 @@
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyResourceAlerts}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
+                            <Grid Margin="0,0,0,12">
+                                <StackPanel Margin="0,0,60,0">
+                                    <TextBlock Text="Скорое выключение пустого сервера" FontSize="13" Foreground="{StaticResource TextBrush}"/>
+                                    <TextBlock Text="Предупреждение в Telegram перед автовыключением пустого сервера." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding NotifyAutoShutdown}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
 
                             <Border Style="{StaticResource InnerCard}" Padding="13,11">
                                 <Grid>
@@ -196,7 +318,7 @@
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock Text="Команды бота" Style="{StaticResource SectionTitle}" Margin="0,0,0,6"/>
-                            <TextBlock Text="В личном чате с ботом доступна панель с кнопками: статус, запуск, остановка с подтверждением, перезапуск, бэкап, игроки и логи. Команды работают и текстом:" Style="{StaticResource HintText}" Margin="0,0,0,12"/>
+                            <TextBlock Text="Команды бота (работают и через кнопки):" Style="{StaticResource HintText}" Margin="0,0,0,12"/>
 
                             <Grid Margin="0,0,0,6">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="128"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -294,17 +416,17 @@
                             <Grid Margin="0,0,0,9">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="3" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                                <TextBlock Grid.Column="1" Text="Напишите боту /id, скопируйте число в поле «ID администраторов» и снова сохраните настройки." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                                <TextBlock Grid.Column="1" Text="Напишите боту /start и назначьте себя администратором в разделе «Пользователи Telegram» ниже." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
                             </Grid>
                             <Grid Margin="0,0,0,9">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="4" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                                <TextBlock Grid.Column="1" Text="Отправьте боту /start — появится панель с кнопками управления." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                                <TextBlock Grid.Column="1" Text="Панель управления появится в чате с ботом." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
                             </Grid>
                             <Grid>
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <Border Width="20" Height="20" CornerRadius="10" Background="{StaticResource AccentSoftBrush}" VerticalAlignment="Top"><TextBlock Text="5" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                                <TextBlock Grid.Column="1" Text="Чтобы управлять сервером из Telegram, когда окно закрыто, включите «Сворачивать в трей при закрытии» в настройках и оставляйте CraftHost запущенным." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
+                                <TextBlock Grid.Column="1" Text="Чтобы бот работал при закрытом окне, включите «Сворачивать в трей при закрытии» в настройках." FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" LineHeight="18"/>
                             </Grid>
                         </StackPanel>
                     </Border>

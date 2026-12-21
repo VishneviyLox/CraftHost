@@ -1,3 +1,4 @@
+using System.Windows.Media;
 using CraftHost.Services;
 
 namespace CraftHost.Models;
@@ -21,6 +22,8 @@ public sealed class PlayerRecord
     public int FoodLevel { get; init; } = 20;
     public int GameType { get; init; }
     public string PlayerDataPath { get; init; } = "";
+    public ImageSource? Avatar { get; set; }
+    public bool HasAvatar => Avatar != null;
 
     public string UuidShort => Uuid.Length >= 8 ? Uuid[..8] + "…" : Uuid;
     public string Initial => string.IsNullOrEmpty(Name) ? "?" : char.ToUpperInvariant(Name[0]).ToString();

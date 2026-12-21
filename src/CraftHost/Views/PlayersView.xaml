@@ -38,7 +38,12 @@
                     ToolTipService.IsEnabled="False"
                     MouseEnter="OnSlotMouseEnter"
                     MouseLeave="OnSlotMouseLeave"
-                    MouseRightButtonUp="OnSlotRightClick">
+                    MouseRightButtonUp="OnSlotRightClick"
+                    PreviewMouseLeftButtonDown="OnSlotPreviewMouseDown"
+                    PreviewMouseMove="OnSlotPreviewMouseMove"
+                    AllowDrop="True"
+                    DragOver="OnSlotDragOver"
+                    Drop="OnSlotDrop">
                 <Grid Width="44" Height="44">
                     <Image Source="{Binding Icon}" Width="34" Height="34" Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="NearestNeighbor"
@@ -76,7 +81,7 @@
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="Игроки" Style="{StaticResource PageTitle}"/>
-                <TextBlock Text="Кто сейчас онлайн и все, кто когда-либо был в этом мире. Нажмите на игрока, чтобы управлять им." Style="{StaticResource PageSubtitle}"/>
+                <TextBlock Text="Игроки сервера. Нажмите на игрока, чтобы управлять им." Style="{StaticResource PageSubtitle}"/>
             </StackPanel>
             <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding RefreshCommand}">
                 <StackPanel Orientation="Horizontal">
@@ -158,9 +163,15 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="38" Height="38" CornerRadius="19" Background="#1C3145" VerticalAlignment="Top">
-                                        <TextBlock Text="{Binding Initial}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                    </Border>
+                                    <Grid Width="38" Height="38" VerticalAlignment="Top">
+                                        <Border CornerRadius="19" Background="#1C3145" ClipToBounds="True">
+                                            <Image Source="{Binding Avatar}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"
+                                                   Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVis}}"/>
+                                        </Border>
+                                        <Border Width="38" Height="38" CornerRadius="19" Background="#1C3145" Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                            <TextBlock Text="{Binding Initial}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Border>
+                                    </Grid>
                                     <StackPanel Grid.Column="1" Margin="11,0,8,0" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Name}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
                                         <TextBlock FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0">
@@ -228,9 +239,15 @@
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
-                                <Border Width="56" Height="56" CornerRadius="18" Background="{StaticResource AccentSoftBrush}">
-                                    <TextBlock Text="&#xE77B;" FontFamily="{StaticResource IconFont}" FontSize="23" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Border>
+                                <Grid Width="56" Height="56">
+                                    <Border CornerRadius="18" Background="{StaticResource AccentSoftBrush}" ClipToBounds="True">
+                                        <Image Source="{Binding SelectedAvatar}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="HighQuality"
+                                               Visibility="{Binding HasSelectedAvatar, Converter={StaticResource BoolToVis}}"/>
+                                    </Border>
+                                    <Border Width="56" Height="56" CornerRadius="18" Background="{StaticResource AccentSoftBrush}" Visibility="{Binding HasSelectedAvatar, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                        <TextBlock Text="&#xE77B;" FontFamily="{StaticResource IconFont}" FontSize="23" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Border>
+                                </Grid>
                                 <StackPanel Grid.Column="1" Margin="15,0,0,0" VerticalAlignment="Center">
                                     <TextBlock Text="{Binding SelectedName}" FontFamily="{StaticResource DisplayFont}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="{Binding SelectedUuid}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,3,0,0"/>
@@ -293,7 +310,7 @@
                             </Border>
 
                             <TextBlock Text="Управление игроком" Style="{StaticResource SectionTitle}" Margin="0,20,0,4"/>
-                            <TextBlock Text="Команды отправляются в консоль сервера (сервер должен быть запущен). Инвентарь и характеристики можно менять, только когда игрок не в сети." Style="{StaticResource HintText}" Margin="0,0,0,12"/>
+                            <TextBlock Text="Команды выполняются на запущенном сервере. Инвентарь доступен, когда игрок не в сети." Style="{StaticResource HintText}" Margin="0,0,0,12"/>
 
                             <WrapPanel>
                                 <Button Style="{StaticResource PrimaryButton}" Command="{Binding OpenInventoryCommand}" Margin="0,0,8,8">
@@ -329,7 +346,7 @@
                                 <StackPanel>
                                     <CheckBox Style="{StaticResource ModernCheckBox}" Content="Запретить писать через /admin send (антиспам)" IsChecked="{Binding SelectedAdminSendBlocked, Mode=TwoWay}" FontSize="12.5" FontWeight="SemiBold"/>
                                     <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,5,0,0"
-                                               Text="Игрок не сможет отправлять сообщения администраторам командой /admin send — при попытке получит отказ. Работает через KubeJS-скрипт (файл crafthost/admin-send-blocked.txt), не требует перезапуска сервера."/>
+                                               Text="Запретить игроку /admin send. Применяется без перезапуска сервера."/>
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -357,7 +374,7 @@
                         <Grid Grid.Row="0" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="{Binding InventoryTitle}" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
-                                <TextBlock Text="Окно инвентаря как в игре: броня и левая рука слева, 27 слотов инвентаря, хотбар внизу. Нажмите на слот, чтобы изменить предмет. Иконки берутся из ресурсов сборки." Style="{StaticResource HintText}" Margin="0,4,0,0"/>
+                                <TextBlock Text="Нажмите на слот, чтобы изменить предмет; перетаскивайте предметы мышью." Style="{StaticResource HintText}" Margin="0,4,0,0"/>
                             </StackPanel>
                             <Button Style="{StaticResource IconButton}" Command="{Binding CloseInventoryCommand}" HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="Закрыть">
                                 <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="12"/>
@@ -430,9 +447,13 @@
                                             <!-- Область персонажа -->
                                             <Border Grid.Row="0" Grid.Column="2" Grid.RowSpan="2" Background="#1B1B1B" CornerRadius="3" BorderBrush="#373737" BorderThickness="2" VerticalAlignment="Stretch" MinHeight="204">
                                                 <Grid>
-                                                    <Border Width="78" Height="78" CornerRadius="6" Background="#2C2C2C" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                        <TextBlock Text="&#xE77B;" FontFamily="{StaticResource IconFont}" FontSize="38" Foreground="#8B8B8B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                    </Border>
+                                                    <Image Source="{Binding CharacterImage}" Stretch="Uniform" Height="160" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
+                                                           Visibility="{Binding HasCharacterImage, Converter={StaticResource BoolToVis}}"/>
+                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding HasCharacterImage, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                        <Border Width="78" Height="78" CornerRadius="6" Background="#2C2C2C" HorizontalAlignment="Center">
+                                                            <TextBlock Text="&#xE77B;" FontFamily="{StaticResource IconFont}" FontSize="38" Foreground="#8B8B8B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                    </StackPanel>
                                                     <TextBlock Text="{Binding SelectedName}" FontSize="11.5" FontWeight="SemiBold" Foreground="#D0D0D0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="4,0,4,8" TextTrimming="CharacterEllipsis"/>
                                                 </Grid>
                                             </Border>
@@ -537,7 +558,7 @@
                                             <Button Style="{StaticResource SecondaryButton}" Content="Добавить в свободный слот" Command="{Binding AddToFreeSlotCommand}" Margin="0,8,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
 
                                             <TextBlock Text="{Binding InventoryStatusText}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,12,0,0"/>
-                                            <TextBlock Text="Перед сохранением исходный playerdata копируется в playerdata-backups." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                            <TextBlock Text="Перед сохранением создаётся копия playerdata." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
 
                                             <!-- Нестандартные слоты (если встретятся в playerdata) -->
                                             <StackPanel Visibility="{Binding HasExtraSlots, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
@@ -558,7 +579,7 @@
 
                         <!-- Нижняя панель -->
                         <Grid Grid.Row="2" Margin="0,14,0,0">
-                            <TextBlock Text="Слоты: 0–8 — хотбар, 9–35 — инвентарь, 100–103 — броня, -106 — левая рука." Style="{StaticResource HintText}" VerticalAlignment="Center"/>
+                            <TextBlock Text="0–8 хотбар · 9–35 инвентарь · 100–103 броня · -106 левая рука" Style="{StaticResource HintText}" VerticalAlignment="Center"/>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
                                 <Button Style="{StaticResource SecondaryButton}" Content="Закрыть без сохранения" Command="{Binding CloseInventoryCommand}" Margin="0,0,8,0"/>
                                 <Button Style="{StaticResource PrimaryButton}" Command="{Binding SaveInventoryCommand}">

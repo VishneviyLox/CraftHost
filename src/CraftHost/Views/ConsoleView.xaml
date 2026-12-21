@@ -98,7 +98,7 @@
                                     <KeyBinding Key="Enter" Command="{Binding SendCommand}"/>
                                 </TextBox.InputBindings>
                             </TextBox>
-                            <TextBlock Text="Введите команду сервера (например, help) и нажмите Enter…" Foreground="{StaticResource TextMutedBrush}" FontSize="12.5" VerticalAlignment="Center" Margin="14,0,0,0" IsHitTestVisible="False"
+                            <TextBlock Text="Введите команду сервера…" Foreground="{StaticResource TextMutedBrush}" FontSize="12.5" VerticalAlignment="Center" Margin="14,0,0,0" IsHitTestVisible="False"
                                        Visibility="{Binding CommandText, Converter={StaticResource NullToVis}, ConverterParameter=Invert}"/>
                         </Grid>
                         <Button Grid.Column="2" Style="{StaticResource PrimaryButton}" Command="{Binding SendCommand}" Padding="16,9">
