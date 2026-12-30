@@ -60,6 +60,15 @@ public sealed class TelegramSettings
     public bool NotifyBackups { get; set; } = true;
     public bool NotifyResourceAlerts { get; set; } = false;
     public bool NotifyAutoShutdown { get; set; } = true;
+
+    /// <summary>Техническое обслуживание: обычные пользователи не получают уведомлений, кроме администраторов и beta-тестеров (только о обслуживании).</summary>
+    public bool MaintenanceEnabled { get; set; } = false;
+    public DateTimeOffset? MaintenanceStartedAt { get; set; }
+    public DateTimeOffset? MaintenanceUntil { get; set; }
+
+    /// <summary>Сообщение администратора к техническому обслуживанию (показывается всем пользователям в уведомлении и статусе).</summary>
+    public string MaintenanceMessage { get; set; } = "";
+
     public int CpuAlertThreshold { get; set; } = 90;
     public int RamAlertThreshold { get; set; } = 92;
     public int AlertCooldownMinutes { get; set; } = 10;

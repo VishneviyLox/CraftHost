@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07161d"/>
+      <stop offset="0.55" stop-color="#0b2a30"/>
+      <stop offset="1" stop-color="#103f41"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.46" r="0.52">
+      <stop offset="0" stop-color="#39e6a0" stop-opacity="0.34"/>
+      <stop offset="0.55" stop-color="#1ca7a0" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#0b2a30" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="grassTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8cf58a"/>
+      <stop offset="0.5" stop-color="#43d96b"/>
+      <stop offset="1" stop-color="#1fae62"/>
+    </linearGradient>
+    <linearGradient id="grassSide" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2fbd63"/>
+      <stop offset="1" stop-color="#177a4c"/>
+    </linearGradient>
+    <linearGradient id="dirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7a543c"/>
+      <stop offset="0.55" stop-color="#553a2c"/>
+      <stop offset="1" stop-color="#33231e"/>
+    </linearGradient>
+    <linearGradient id="rack" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#15505c"/>
+      <stop offset="0.55" stop-color="#0d3540"/>
+      <stop offset="1" stop-color="#08242d"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6ff7c0"/>
+      <stop offset="1" stop-color="#1d8fa0"/>
+    </linearGradient>
+    <linearGradient id="slot" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0a1c22"/>
+      <stop offset="1" stop-color="#123a43"/>
+    </linearGradient>
+    <filter id="softGlow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="22" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="smallGlow" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="26" stdDeviation="28" flood-color="#001014" flood-opacity="0.55"/>
+    </filter>
+    <pattern id="grid" width="64" height="64" patternUnits="userSpaceOnUse">
+      <path d="M64 0H0V64" fill="none" stroke="#5ff0c0" stroke-opacity="0.055" stroke-width="2"/>
+    </pattern>
+    <clipPath id="roundClip">
+      <rect x="0" y="0" width="1024" height="1024" rx="228"/>
+    </clipPath>
+  </defs>
+
+  <rect width="1024" height="1024" fill="#07161d"/>
+  <g clip-path="url(#roundClip)">
+    <rect width="1024" height="1024" fill="url(#bg)"/>
+    <rect width="1024" height="1024" fill="url(#grid)"/>
+    <rect width="1024" height="1024" fill="url(#halo)"/>
+
+    <!-- Декоративные орбиты и частицы -->
+    <circle cx="512" cy="500" r="392" fill="none" stroke="url(#edge)" stroke-opacity="0.35" stroke-width="5" stroke-dasharray="14 22" stroke-linecap="round"/>
+    <circle cx="512" cy="500" r="340" fill="none" stroke="#5ff0c0" stroke-opacity="0.12" stroke-width="14"/>
+    <g fill="#7df7cf">
+      <circle cx="176" cy="318" r="9" opacity="0.75"/>
+      <circle cx="856" cy="286" r="7" opacity="0.6"/>
+      <circle cx="838" cy="752" r="11" opacity="0.55"/>
+      <circle cx="182" cy="712" r="6" opacity="0.7"/>
+      <circle cx="512" cy="118" r="6" opacity="0.5"/>
+    </g>
+
+    <!-- Тень под кубом -->
+    <ellipse cx="512" cy="862" rx="250" ry="44" fill="#001014" opacity="0.55"/>
+
+    <!-- Куб: верх (трава) -->
+    <g filter="url(#shadow)">
+      <polygon points="512,232 772,382 512,532 252,382" fill="url(#grassTop)"/>
+      <!-- пиксельные пятна на траве -->
+      <polygon points="512,232 564,262 512,292 460,262" fill="#c8ffb8" opacity="0.35"/>
+      <polygon points="616,292 668,322 616,352 564,322" fill="#1f9e58" opacity="0.32"/>
+      <polygon points="408,322 460,352 408,382 356,352" fill="#1f9e58" opacity="0.28"/>
+      <polygon points="564,382 616,412 564,442 512,412" fill="#d6ffc9" opacity="0.22"/>
+      <polygon points="460,382 512,412 460,442 408,412" fill="#1b8f51" opacity="0.25"/>
+
+      <!-- Левая грань: бок блока с травой и землёй -->
+      <polygon points="252,382 512,532 512,800 252,650" fill="url(#dirt)"/>
+      <polygon points="252,382 512,532 512,596 252,446" fill="url(#grassSide)"/>
+      <!-- пиксели земли -->
+      <polygon points="300,506 350,535 350,585 300,556" fill="#8a6045" opacity="0.55"/>
+      <polygon points="404,566 454,595 454,645 404,616" fill="#2c1e1a" opacity="0.5"/>
+      <polygon points="300,606 350,635 350,685 300,656" fill="#2c1e1a" opacity="0.42"/>
+      <polygon points="408,690 458,719 458,769 408,740" fill="#93694c" opacity="0.4"/>
+
+      <!-- Правая грань: серверная стойка -->
+      <polygon points="512,532 772,382 772,650 512,800" fill="url(#rack)"/>
+      <!-- рамка и слоты -->
+      <polygon points="546,556 740,444 740,478 546,590" fill="url(#slot)" stroke="#2e8d9b" stroke-opacity="0.55" stroke-width="3"/>
+      <polygon points="546,616 740,504 740,538 546,650" fill="url(#slot)" stroke="#2e8d9b" stroke-opacity="0.55" stroke-width="3"/>
+      <polygon points="546,676 740,564 740,598 546,710" fill="url(#slot)" stroke="#2e8d9b" stroke-opacity="0.55" stroke-width="3"/>
+      <!-- индикаторы -->
+      <g filter="url(#smallGlow)">
+        <circle cx="572" cy="570" r="8" fill="#5cf2a2"/>
+        <circle cx="600" cy="554" r="5" fill="#2fd3e6"/>
+        <circle cx="572" cy="630" r="8" fill="#5cf2a2"/>
+        <circle cx="600" cy="614" r="5" fill="#f7c95a"/>
+        <circle cx="572" cy="690" r="8" fill="#2fd3e6"/>
+        <circle cx="600" cy="674" r="5" fill="#5cf2a2"/>
+      </g>
+      <!-- светящиеся полосы -->
+      <polygon points="628,532 724,477 724,491 628,546" fill="#52e6b5" opacity="0.55"/>
+      <polygon points="628,592 724,537 724,551 628,606" fill="#52e6b5" opacity="0.45"/>
+      <polygon points="628,652 724,597 724,611 628,666" fill="#52e6b5" opacity="0.4"/>
+
+      <!-- рёбра куба -->
+      <g fill="none" stroke="url(#edge)" stroke-width="6" stroke-linejoin="round" opacity="0.95">
+        <polygon points="512,232 772,382 772,650 512,800 252,650 252,382"/>
+        <path d="M252 382 L512 532 L772 382 M512 532 L512 800"/>
+      </g>
+    </g>
+
+    <!-- Блик сверху -->
+    <path d="M512 232 L772 382" stroke="#eafff4" stroke-opacity="0.65" stroke-width="5" stroke-linecap="round"/>
+    <path d="M252 382 L512 532" stroke="#eafff4" stroke-opacity="0.28" stroke-width="5" stroke-linecap="round"/>
+
+    <!-- Нижняя подпись-точка -->
+    <g filter="url(#smallGlow)">
+      <circle cx="512" cy="920" r="10" fill="#5cf2a2"/>
+    </g>
+  </g>
+</svg>

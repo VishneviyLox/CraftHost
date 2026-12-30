@@ -83,6 +83,12 @@ public sealed class SettingsService
         settings.Preferences ??= new AppPreferences();
         settings.Telegram.AdminIds ??= new List<long>();
         settings.Telegram.NotificationChatIds ??= new List<long>();
+        settings.Telegram.MaintenanceMessage ??= "";
+        if (!settings.Telegram.MaintenanceEnabled)
+        {
+            settings.Telegram.MaintenanceStartedAt = null;
+            settings.Telegram.MaintenanceUntil = null;
+        }
         settings.Telegram.BotTokenProtected ??= "";
         settings.Telegram.ProxyPasswordProtected ??= "";
         if (string.IsNullOrWhiteSpace(settings.Telegram.ProxyHost)) settings.Telegram.ProxyHost = "127.0.0.1";

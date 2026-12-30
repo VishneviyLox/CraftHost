@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using CraftHost.ViewModels;
+using CraftHost.Views.Dialogs;
 
 namespace CraftHost.Views;
 
@@ -100,6 +101,13 @@ public partial class TelegramView : UserControl
         {
             _syncing = false;
         }
+    }
+
+    private void OnUserRowClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: TelegramUserItemViewModel item } || _viewModel == null) return;
+        var dialog = new TelegramUserDialog(_viewModel.Users, item) { Owner = Window.GetWindow(this) };
+        dialog.ShowDialog();
     }
 
     private void OnOpenBotFather(object sender, RoutedEventArgs e)

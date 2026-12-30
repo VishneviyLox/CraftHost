@@ -16,6 +16,12 @@ internal static class Program
     private static async Task<int> Main()
     {
         Console.OutputEncoding = Encoding.UTF8;
+        string? captureDir = Environment.GetEnvironmentVariable("CRAFTHOST_CAPTURE_BOT_UI");
+        if (!string.IsNullOrWhiteSpace(captureDir))
+        {
+            await BotUiCapture.RunAsync(captureDir);
+            return 0;
+        }
         var tests = new (string Name, Func<Task> Run)[]
         {
             ("ServerPropertiesDocument: разбор, экранирование, комментарии", TestServerPropertiesDocument),
@@ -39,6 +45,7 @@ internal static class Program
             ("ServerManager: аварийное завершение и автоперезапуск", TestServerManagerCrash),
             ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
             ("TelegramBotService: права, EULA, команды, уведомления, бэкап, остановка", TestTelegramBotEndToEnd),
+            ("TelegramBotService: техобслуживание, beta-тест, ники пользователей, новые получатели", TestTelegramMaintenanceAndBeta),
         };
 
         foreach (var (name, run) in tests)
@@ -1052,8 +1059,9 @@ internal static class Program
             TelegramCall userMenu = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("CraftHost") && !(c.Text ?? "").Contains("панель управления"), TimeSpan.FromSeconds(8), "нет пользовательского меню /start");
             Assert(!userMenu.Text!.Contains("/startserver") && !userMenu.Text!.Contains("/stopserver") && !userMenu.Text!.Contains("/restart"), "обычный пользователь не должен видеть админ-команды в меню");
             Assert(userMenu.ReplyMarkupHasCallback("u:status") && userMenu.ReplyMarkupHasCallback("u:players") && !userMenu.ReplyMarkupHasCallback("start") && !userMenu.ReplyMarkupHasCallback("settings"), "пользовательское меню с админ-кнопками: " + userMenu.ReplyMarkup);
-            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && c.IsPersistentReplyKeyboard && c.ReplyMarkupHasReplyButton("📊 Статус") && c.ReplyMarkupHasReplyButton("👥 Игроки"), TimeSpan.FromSeconds(8), "нет постоянной пользовательской клавиатуры внизу");
-            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 555 && c.IsPersistentReplyKeyboard && (c.ReplyMarkupHasReplyButton("Управление игроками") || c.ReplyMarkupHasReplyButton("Остановить") || c.ReplyMarkupHasReplyButton("Уведомление"))), "в пользовательской клавиатуре не должно быть админ-кнопок");
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 555 && c.IsPersistentReplyKeyboard), "пользовательское меню не должно дублироваться постоянной клавиатурой внизу — все экраны открываются в одном сообщении");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 555 && c.RemovesReplyKeyboard) && fake.Calls.Any(c => c.Method == "deleteMessage" && c.ChatId == 555), "при /start старая клавиатура под полем ввода должна скрываться (remove_keyboard), а служебное сообщение — удаляться");
+            Assert(userMenu.ReplyMarkupHasCallback("u:beta") && userMenu.ReplyMarkupHasCallback("u:help"), "в пользовательском меню нет кнопок beta-теста и помощи");
 
             fake.EnqueueMessage(555, 555, "/help");
             TelegramCall userHelp = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 555 && (c.Text ?? "").Contains("Помощь"), TimeSpan.FromSeconds(8), "нет пользовательской справки");
@@ -1086,9 +1094,18 @@ internal static class Program
             // Кнопочное меню и новые команды-дублёры.
             fake.EnqueueMessage(100, 100, "/start");
             TelegramCall mainMenu = await WaitForCallAsync(fake, c => IsAdminMessage(c, "CraftHost — панель управления"), TimeSpan.FromSeconds(8), "нет кнопочного меню /start");
-            Assert(mainMenu.ReplyMarkupHasCallback("backups") && mainMenu.ReplyMarkupHasCallback("addresses") && mainMenu.ReplyMarkupHasCallback("settings") && mainMenu.ReplyMarkupHasCallback("help") && mainMenu.ReplyMarkupHasCallback("console"), "главное меню без кнопок разделов");
-            Assert(mainMenu.ReplyMarkupHasCallback("pl") && mainMenu.ReplyMarkupHasCallback("notify"), "в главном меню нет кнопок управления игроками и уведомления");
-            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && c.IsPersistentReplyKeyboard && c.ReplyMarkupHasReplyButton("Управление игроками") && c.ReplyMarkupHasReplyButton("Уведомление") && c.ReplyMarkupHasReplyButton("Остановить"), TimeSpan.FromSeconds(8), "нет постоянной админ-клавиатуры внизу экрана");
+            Assert(mainMenu.ReplyMarkupHasCallback("say") && mainMenu.ReplyMarkupHasCallback("notify") && mainMenu.ReplyMarkupHasCallback("more"), "в главном меню нет кнопок «В игру», «Уведомление» и «Ещё»");
+            Assert(mainMenu.ReplyMarkupHasCallback("settings") && mainMenu.ReplyMarkupHasCallback("help"), "главное меню без кнопок настроек и помощи");
+            Assert(!mainMenu.ReplyMarkupHasCallback("console") && !mainMenu.ReplyMarkupHasCallback("backups"), "второстепенные разделы должны быть спрятаны в «Ещё», а не в главном меню");
+            Assert(mainMenu.CallbackData().Count <= 12, "главное меню перегружено кнопками: " + mainMenu.CallbackData().Count);
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 100 && c.IsPersistentReplyKeyboard), "админ-меню не должно дублироваться постоянной клавиатурой внизу — все экраны открываются в одном сообщении");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 100 && c.RemovesReplyKeyboard) && fake.Calls.Any(c => c.Method == "deleteMessage" && c.ChatId == 100), "при /start старая клавиатура под полем ввода должна скрываться (remove_keyboard), а служебное сообщение — удаляться");
+
+            // Дополнительные разделы спрятаны в «📂 Ещё», без дублей главного меню.
+            fake.EnqueueCallback(100, 100, "more", 649);
+            TelegramCall moreMenu = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Дополнительные разделы") && c.ReplyMarkupHasCallback("backups") && c.ReplyMarkupHasCallback("addresses") && c.ReplyMarkupHasCallback("users"), TimeSpan.FromSeconds(8), "в меню «Ещё» нет дополнительных разделов");
+            Assert(moreMenu.ReplyMarkupHasCallback("logs") && moreMenu.ReplyMarkupHasCallback("console") && moreMenu.ReplyMarkupHasCallback("bans") && moreMenu.ReplyMarkupHasCallback("wl") && moreMenu.ReplyMarkupHasCallback("sch") && moreMenu.ReplyMarkupHasCallback("map"), "в меню «Ещё» не хватает разделов");
+            Assert(!moreMenu.ReplyMarkupHasCallback("pl") && !moreMenu.ReplyMarkupHasCallback("say") && !moreMenu.ReplyMarkupHasCallback("notify") && !moreMenu.ReplyMarkupHasCallback("status") && !moreMenu.ReplyMarkupHasCallback("start"), "в «Ещё» не должно быть дублей кнопок главного меню: " + moreMenu.ReplyMarkup);
 
             fake.EnqueueMessage(100, 100, "/help");
             TelegramCall adminHelp = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Помощь") && (c.Text ?? "").Contains("/kick"), TimeSpan.FromSeconds(8), "нет справки /help");
@@ -1196,13 +1213,13 @@ internal static class Program
             fake.EnqueueMessage(100, 100, "/tp Steve 10 64 20");
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "tp Steve 10 64 20"), TimeSpan.FromSeconds(8), "нет ответа на /tp");
             fake.EnqueueMessage(100, 100, "/ban Steve гриферство");
-            await WaitForCallAsync(fake, c => IsAdminMessage(c, "ban Steve гриферство"), TimeSpan.FromSeconds(8), "нет ответа на /ban");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Игрок Steve забанен") && (c.Text ?? "").Contains("навсегда") && (c.Text ?? "").Contains("гриферство"), TimeSpan.FromSeconds(8), "нет ответа на /ban");
             fake.EnqueueMessage(100, 100, "/pardon Steve");
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "pardon Steve"), TimeSpan.FromSeconds(8), "нет ответа на /pardon");
 
             // Временный бан с причиной + список забаненных с кнопкой разбана.
             fake.EnqueueMessage(100, 100, "/ban Alex 1d тест бана");
-            await WaitForCallAsync(fake, c => IsAdminMessage(c, "забанен (1 д") && (c.Text ?? "").Contains("тест бана"), TimeSpan.FromSeconds(8), "нет ответа на временный /ban");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "забанен") && (c.Text ?? "").Contains("1 дн.") && (c.Text ?? "").Contains("тест бана"), TimeSpan.FromSeconds(8), "нет ответа на временный /ban");
             string bannedPath = Path.Combine(serverDir, "banned-players.json");
             Assert(File.Exists(bannedPath) && File.ReadAllText(bannedPath).Contains("Alex") && !File.ReadAllText(bannedPath).Contains("\"forever\""), "временный бан не записан в banned-players.json");
             fake.EnqueueMessage(100, 100, "/bans");
@@ -1255,9 +1272,41 @@ internal static class Program
             fake.EnqueueCallback(100, 100, "pl", 660);
             await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("pl:v:Steve"), TimeSpan.FromSeconds(25), "нет списка игроков с кнопкой управления");
             fake.EnqueueCallback(100, 100, "pl:v:Steve", 661);
-            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("pl:a:kick:Steve") && c.ReplyMarkupHasCallback("pl:a:op:Steve") && c.ReplyMarkupHasCallback("pl:a:gm1:Steve"), TimeSpan.FromSeconds(25), "нет карточки игрока с действиями");
-            fake.EnqueueCallback(100, 100, "pl:a:op:Steve", 662);
+            TelegramCall playerCard = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("pl:a:kick:Steve") && c.ReplyMarkupHasCallback("pl:a:op:Steve") && c.ReplyMarkupHasCallback("pl:a:ban:Steve") && c.ReplyMarkupHasCallback("pl:gm:Steve"), TimeSpan.FromSeconds(25), "нет компактной карточки игрока с действиями");
+            Assert(!playerCard.ReplyMarkupHasCallback("pl:a:gm1:Steve") && !playerCard.ReplyMarkupHasCallback("pl:a:ban1d:Steve"), "карточка игрока должна быть компактной: режим игры и бан открываются отдельными экранами");
+            fake.EnqueueCallback(100, 100, "pl:gm:Steve", 662);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("pl:a:gm1:Steve") && c.ReplyMarkupHasCallback("pl:a:gm3:Steve"), TimeSpan.FromSeconds(8), "нет экрана выбора режима игры");
+            fake.EnqueueCallback(100, 100, "pl:a:op:Steve", 663);
             await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("op Steve") && (c.Text ?? "").Contains("Готово"), TimeSpan.FromSeconds(8), "кнопка OP не выполнила команду");
+
+            // Бан кнопками: карточка → срок → причина (или «Без причины») → бан.
+            fake.EnqueueCallback(100, 100, "pl:a:ban:Bob", 664);
+            TelegramCall banStep1 = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Шаг 1 из 2") && c.ReplyMarkupHasCallback("ban:d:1h:Bob") && c.ReplyMarkupHasCallback("ban:d:7d:Bob") && c.ReplyMarkupHasCallback("ban:d:perm:Bob") && c.ReplyMarkupHasCallback("ban:d:custom:Bob"), TimeSpan.FromSeconds(8), "кнопка «Забанить» не открыла выбор срока");
+            Assert(banStep1.ReplyMarkupHasCallback("ban:d:30d:Bob"), "нет кнопки бана на 30 дней");
+            fake.EnqueueCallback(100, 100, "ban:d:7d:Bob", 665);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Шаг 2 из 2") && (c.Text ?? "").Contains("7 дн.") && c.ReplyMarkupHasCallback("ban:r:default"), TimeSpan.FromSeconds(8), "после выбора срока бот не попросил причину");
+            fake.EnqueueMessage(100, 100, "читы и гриферство");
+            TelegramCall bobBanned = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Игрок Bob забанен") && (c.Text ?? "").Contains("7 дн.") && (c.Text ?? "").Contains("читы и гриферство"), TimeSpan.FromSeconds(8), "бан по кнопкам не выполнен");
+            Assert(File.Exists(bannedPath) && File.ReadAllText(bannedPath).Contains("Bob") && File.ReadAllText(bannedPath).Contains("читы и гриферство"), "бан Bob не записан в banned-players.json");
+
+            // Свой срок + «Без причины».
+            fake.EnqueueCallback(100, 100, "pl:a:ban:Carol", 666);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && c.ReplyMarkupHasCallback("ban:d:custom:Carol"), TimeSpan.FromSeconds(8), "нет кнопки своего срока бана");
+            fake.EnqueueCallback(100, 100, "ban:d:custom:Carol", 667);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Свой срок бана") && c.ReplyMarkupHasCallback("input:cancel"), TimeSpan.FromSeconds(8), "кнопка своего срока не попросила время");
+            fake.EnqueueMessage(100, 100, "2h");
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Шаг 2 из 2") && (c.Text ?? "").Contains("2 ч") && c.ReplyMarkupHasCallback("ban:r:default"), TimeSpan.FromSeconds(8), "после своего срока бот не попросил причину");
+            fake.EnqueueCallback(100, 100, "ban:r:default", 668);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Игрок Carol забанен") && (c.Text ?? "").Contains("2 ч") && (c.Text ?? "").Contains("Заблокирован администратором"), TimeSpan.FromSeconds(8), "бан без причины не выполнен");
+            Assert(File.ReadAllText(bannedPath).Contains("Carol"), "бан Carol не записан");
+
+            // Короткая команда /ban <ник> без аргументов открывает кнопочный выбор срока.
+            fake.EnqueueMessage(100, 100, "/ban Dave");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Забанить игрока Dave") && c.ReplyMarkupHasCallback("ban:d:1d:Dave"), TimeSpan.FromSeconds(8), "/ban без аргументов не открыл кнопочный выбор срока");
+            fake.EnqueueCallback(100, 100, "ban:d:1d:Dave", 669);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Шаг 2 из 2") && c.ReplyMarkupHasCallback("ban:r:default"), TimeSpan.FromSeconds(8), "после /ban Dave выбор срока не привёл к причине");
+            fake.EnqueueCallback(100, 100, "ban:r:default", 670);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Игрок Dave забанен"), TimeSpan.FromSeconds(8), "/ban Dave не забанил игрока");
 
             // Команда /admin send из Minecraft (маркер от KubeJS) приходит только администраторам.
             fake.EnqueueMessage(100, 100, "/cmd fakeadmin");
@@ -1315,13 +1364,17 @@ internal static class Program
             await WaitForCallAsync(fake, c => IsAdminMessage(c, "Ответ отправлен игроку") && (c.Text ?? "").Contains("Steve") && (c.Text ?? "").Contains("Из карточки игрока"), TimeSpan.FromSeconds(8), "сообщение из карточки игрока не отправлено");
             Assert(manager.GetRecentLogLines(3000).Any(l => l.Contains("CMD:tellraw Steve", StringComparison.OrdinalIgnoreCase) && l.Contains("Из карточки игрока")), "сообщение из карточки игрока не ушло Steve");
 
-            // /notify — уведомление всем в Telegram (и админам, и получателям), плюс кнопка-подсказка.
+            // /notify — уведомление всем в Telegram (и админам, и получателям): кнопка → текст → рассылка.
             fake.EnqueueCallback(100, 100, "notify", 663);
-            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("/notify"), TimeSpan.FromSeconds(8), "кнопка «Уведомление» не показывает подсказку");
-            fake.EnqueueMessage(100, 100, "/notify Сегодня ивент в 20:00");
-            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Доставлено получателям") && (c.Text ?? "").Contains("из 2"), TimeSpan.FromSeconds(8), "нет подтверждения рассылки /notify");
-            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Уведомление") && (c.Text ?? "").Contains("Сегодня ивент в 20:00")), "админ не получил /notify");
-            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Уведомление") && (c.Text ?? "").Contains("Сегодня ивент в 20:00")), "получатель уведомлений не получил /notify");
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Отправьте текст уведомления") && c.ReplyMarkupHasCallback("input:cancel"), TimeSpan.FromSeconds(8), "кнопка «Уведомление» не просит текст следующим сообщением");
+            fake.EnqueueMessage(100, 100, "Сегодня ивент в 20:00");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Доставлено получателям") && (c.Text ?? "").Contains("из 2"), TimeSpan.FromSeconds(8), "нет подтверждения рассылки уведомления из кнопки");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Уведомление") && (c.Text ?? "").Contains("Сегодня ивент в 20:00")), "админ не получил уведомление из кнопки");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Уведомление") && (c.Text ?? "").Contains("Сегодня ивент в 20:00")), "получатель уведомлений не получил уведомление из кнопки");
+
+            // Команда /notify тоже работает.
+            fake.EnqueueMessage(100, 100, "/notify Команда тоже работает");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Доставлено получателям") && (c.Text ?? "").Contains("из 2") && fake.Calls.Any(x => x.ChatId == 200 && (x.Text ?? "").Contains("Команда тоже работает")), TimeSpan.FromSeconds(8), "нет подтверждения рассылки /notify");
 
             fake.EnqueueMessage(100, 100, "/cmd fakeleave");
             await WaitUntilAsync(() => CountCalls(fake, c => IsAdminMessage(c, "Steve") && (c.Text ?? "").Contains("покинул")) >= 1, TimeSpan.FromSeconds(10), "нет уведомления о выходе игрока");
@@ -1384,6 +1437,163 @@ internal static class Program
             try { await bot.StopAsync(); } catch { }
             bot.Dispose();
             if (manager.Status is ServerStatus.Running or ServerStatus.Starting) { try { await manager.StopAsync(); } catch { } }
+        }
+    }
+
+    private static async Task TestTelegramMaintenanceAndBeta()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out _);
+        TelegramSettings tg = env.Settings.Settings.Telegram;
+        tg.Enabled = true;
+        tg.BotToken = "123456:TEST_TOKEN";
+        tg.AdminIds = new List<long> { 100 };
+        tg.NotificationChatIds = new List<long> { 200 };
+        tg.NotifyStartStop = true;
+        tg.NotifyPlayers = true;
+        tg.NotifyCrash = true;
+        tg.NotifyBackups = true;
+        tg.NotifyResourceAlerts = false;
+        tg.ProxyType = TelegramProxyType.None;
+        tg.MaintenanceEnabled = false;
+        tg.MaintenanceUntil = null;
+        env.Settings.Save(env.Settings.Settings);
+
+        await using var fake = new FakeTelegramApi("123456:TEST_TOKEN");
+        await fake.StartAsync();
+        var backup = new BackupService();
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, backup, new LaunchPlanBuilder());
+        using var monitor = new SystemMonitorService(() => manager.ProcessId, () => serverDir);
+        var users = new TelegramUserStore(env.Settings, env.Paths);
+        users.AddManual(300, "Алиса", "", "alice", hasContacted: true);
+        users.AddManual(400, "Борис", "", "boris", hasContacted: true);
+        users.AddManual(500, "Виктор", "", "viktor", hasContacted: true);
+        using var bot = new TelegramBotService(env.Settings, manager, monitor, backup, new NetworkAddressResolver(), env.Log, fake.ApiBase, bans: null, users: users);
+        try
+        {
+            await bot.ApplyAsync(env.Settings.Settings.Telegram);
+            await WaitUntilAsync(() => bot.Status == BotStatus.Running, TimeSpan.FromSeconds(10), "бот не подключился: " + bot.StatusDetail);
+
+            // Список пользователей и карточка: ник и @username видны полностью, без обрезки до ID.
+            fake.EnqueueMessage(100, 100, "/users");
+            TelegramCall usersScreen = await WaitForCallAsync(fake, c => IsAdminMessage(c, "Пользователи бота") && c.ReplyMarkupHasCallback("users:u:300"), TimeSpan.FromSeconds(8), "нет списка пользователей с кнопкой-карточкой");
+            Assert(usersScreen.Text!.Contains("Алиса (@alice)") && usersScreen.Text.Contains("Борис (@boris)"), "в списке пользователей не видно имён и username: " + usersScreen.Text);
+            Assert(usersScreen.ReplyMarkupHasButtonText("Алиса (@alice)") && usersScreen.ReplyMarkupHasButtonText("Виктор (@viktor)"), "на кнопках пользователей не видно никнеймов: " + usersScreen.ReplyMarkup);
+
+            fake.EnqueueCallback(100, 100, "users:u:300", 900);
+            TelegramCall userCard = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Карточка пользователя") && (c.Text ?? "").Contains("Алиса") && c.ReplyMarkupHasCallback("users:beta_on:300"), TimeSpan.FromSeconds(8), "карточка пользователя не открылась");
+            Assert(userCard.Text!.Contains("@alice") && userCard.Text.Contains("ID:") && userCard.ReplyMarkupHasCallback("users:adm:300"), "в карточке нет username, ID или кнопки назначения админом: " + userCard.Text);
+
+            // Назначение администратором через карточку: ник остаётся виден, новый админ сразу получает уведомления.
+            fake.EnqueueCallback(100, 100, "users:adm:500", 901);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("назначен администратором") && (c.Text ?? "").Contains("Виктор") && c.ReplyMarkupHasCallback("users:dem:500"), TimeSpan.FromSeconds(8), "назначение админом не подтверждено в карточке");
+            Assert(users.IsAdmin(500) && env.Settings.Settings.Telegram.AdminIds.Contains(500), "Виктор не стал администратором");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 500 && (c.Text ?? "").Contains("права администратора")), "новый администратор не получил уведомление о назначении");
+
+            // Добавление в beta-тест и удаление из него через карточку пользователя.
+            fake.EnqueueCallback(100, 100, "users:beta_on:300", 902);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("добавлен в beta-тест") && c.ReplyMarkupHasCallback("users:beta_off:300"), TimeSpan.FromSeconds(8), "кнопка «Добавить в beta-тест» не сработала");
+            Assert(users.IsBetaTester(300), "Алиса не добавлена в beta-тест");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 300 && (c.Text ?? "").Contains("добавлены в beta-тест")), "пользователь не уведомлён о добавлении в beta-тест");
+            fake.EnqueueCallback(100, 100, "users:beta_off:300", 903);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("убран из beta-теста") && c.ReplyMarkupHasCallback("users:beta_on:300"), TimeSpan.FromSeconds(8), "кнопка «Убрать из beta-теста» не сработала");
+            Assert(!users.IsBetaTester(300), "Алиса не убрана из beta-теста");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 300 && (c.Text ?? "").Contains("больше не участвуете в beta-тесте")), "пользователь не уведомлён об удалении из beta-теста");
+            int aliceBetaOnCount = CountCalls(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("добавлен в beta-тест"));
+            fake.EnqueueCallback(100, 100, "users:beta_on:300", 904);
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("добавлен в beta-тест")) > aliceBetaOnCount && users.IsBetaTester(300), TimeSpan.FromSeconds(8), "повторное добавление в beta-тест не сработало");
+            Assert(users.IsBetaTester(300), "Алиса должна быть в beta-тесте");
+
+            // Обычный пользователь сам добавляется в beta-тест и убирается из него кнопкой в своём меню.
+            fake.EnqueueMessage(400, 400, "/start", "Борис", "", "boris");
+            TelegramCall userMenu = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 400 && (c.Text ?? "").Contains("CraftHost") && c.ReplyMarkupHasCallback("u:beta"), TimeSpan.FromSeconds(8), "в пользовательском меню нет кнопки beta-теста");
+            Assert(userMenu.ReplyMarkupHasCallback("u:status") && !userMenu.ReplyMarkupHasCallback("settings") && !userMenu.ReplyMarkupHasCallback("start"), "пользовательское меню не должно содержать админ-кнопок");
+            fake.EnqueueCallback(400, 400, "u:beta", 905);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 400 && (c.Text ?? "").Contains("Beta-тест") && c.ReplyMarkupHasCallback("u:beta:on"), TimeSpan.FromSeconds(8), "экран beta-теста для пользователя не открылся");
+            fake.EnqueueCallback(400, 400, "u:beta:on", 906);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 400 && (c.Text ?? "").Contains("добавлены в beta-тест") && c.ReplyMarkupHasCallback("u:beta:off"), TimeSpan.FromSeconds(8), "пользователь не смог сам добавиться в beta-тест");
+            Assert(users.IsBetaTester(400), "Борис не добавлен в beta-тест через своё меню");
+            fake.EnqueueCallback(400, 400, "u:beta:off", 907);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 400 && (c.Text ?? "").Contains("больше не участвуете") && c.ReplyMarkupHasCallback("u:beta:on"), TimeSpan.FromSeconds(8), "пользователь не смог сам убрать себя из beta-теста");
+            Assert(!users.IsBetaTester(400), "Борис не убран из beta-теста через своё меню");
+            int borisBetaOnCount = CountCalls(fake, c => c.Method == "editMessageText" && c.ChatId == 400 && (c.Text ?? "").Contains("добавлены в beta-тест"));
+            fake.EnqueueCallback(400, 400, "u:beta:on", 908);
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "editMessageText" && c.ChatId == 400 && (c.Text ?? "").Contains("добавлены в beta-тест")) > borisBetaOnCount && users.IsBetaTester(400), TimeSpan.FromSeconds(8), "повторное добавление Бориса в beta-тест не сработало");
+
+            // Новый пользователь, добавленный уже после запуска бота, сразу получает уведомления (списки читаются актуальные).
+            users.AddManual(600, "Гость", "", "guest");
+
+            // Экран настроек бота: кнопка «Техническое обслуживание» и выбор срока.
+            fake.EnqueueCallback(100, 100, "settings", 910);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Уведомления Telegram") && c.ReplyMarkupHasCallback("mnt") && c.ReplyMarkupHasButtonText("Техническое обслуживание: ❌ выкл"), TimeSpan.FromSeconds(8), "в настройках бота нет кнопки технического обслуживания");
+            fake.EnqueueCallback(100, 100, "mnt", 911);
+            TelegramCall mntScreen = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Статус: ❌ выключено") && c.ReplyMarkupHasCallback("mnt:start:1h") && c.ReplyMarkupHasCallback("mnt:start:1m") && c.ReplyMarkupHasCallback("mnt:custom"), TimeSpan.FromSeconds(8), "экран обслуживания не показывает варианты времени");
+            Assert(mntScreen.ReplyMarkupHasCallback("mnt:start:5m") && mntScreen.ReplyMarkupHasCallback("mnt:start:30m") && mntScreen.ReplyMarkupHasCallback("mnt:start:1d"), "нет пресетов времени обслуживания");
+            Assert(mntScreen.ReplyMarkupHasCallback("mnt:note") && mntScreen.Text!.Contains("все пользователи") && mntScreen.Text.Contains("beta-тестеры"), "экран обслуживания не показывает подробности для пользователей и beta-тестеров");
+
+            // Сообщение к техническому обслуживанию задаётся кнопкой и попадает в уведомление и статус.
+            fake.EnqueueCallback(100, 100, "mnt:note", 912);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Сообщение к техническому обслуживанию") && c.ReplyMarkupHasCallback("mnt"), TimeSpan.FromSeconds(8), "кнопка сообщения обслуживания не открыла ввод");
+            fake.EnqueueMessage(100, 100, "Обновляем ядро сервера, заходите после окончания.");
+            TelegramCall mntNoteSaved = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Статус: ❌ выключено") && (c.Text ?? "").Contains("Обновляем ядро сервера, заходите после окончания.") && (c.Text ?? "").Contains("Сообщение к техническому обслуживанию сохранено"), TimeSpan.FromSeconds(8), "сообщение обслуживания не сохранилось");
+            Assert(bot.MaintenanceMessage.Contains("Обновляем ядро сервера") && env.Settings.Settings.Telegram.MaintenanceMessage.Contains("Обновляем ядро сервера"), "сообщение обслуживания не сохранено в настройках");
+
+            fake.EnqueueCallback(100, 100, "mnt:start:1h", 913);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Статус: ✅ включено") && (c.Text ?? "").Contains("получили: <b>6</b> из 6") && (c.Text ?? "").Contains("Обновляем ядро сервера"), TimeSpan.FromSeconds(10), "обслуживание не включилось кнопкой (уведомление должны получить все 6 пользователей)");
+            Assert(bot.IsMaintenanceActive && env.Settings.Settings.Telegram.MaintenanceEnabled, "состояние обслуживания не сохранено");
+            Assert(env.Settings.Settings.Telegram.MaintenanceUntil is DateTimeOffset until && until > DateTimeOffset.Now.AddMinutes(50) && until < DateTimeOffset.Now.AddMinutes(70), "неверное время окончания обслуживания");
+
+            // Уведомление с временем и сообщением о начале обслуживания получили ВСЕ пользователи: админы, beta и обычные.
+            long[] allUsers = [100, 200, 300, 400, 500, 600];
+            await WaitUntilAsync(() => allUsers.All(id => fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == id && (c.Text ?? "").Contains("Сервер закрыт на техническое обслуживание") && (c.Text ?? "").Contains("Планируемое время") && (c.Text ?? "").Contains("Окончание примерно в") && (c.Text ?? "").Contains("Обновляем ядро сервера"))), TimeSpan.FromSeconds(10), "не все пользователи получили уведомление о начале обслуживания с временем и сообщением");
+
+            // Время и сообщение обслуживания видны обычному пользователю и в /status.
+            fake.EnqueueMessage(200, 200, "/status", "Иван", "", "ivan");
+            TelegramCall userStatusMaint = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Техническое обслуживание") && (c.Text ?? "").Contains("Обновляем ядро сервера") && (c.Text ?? "").Contains("до "), TimeSpan.FromSeconds(8), "обычный пользователь не видит время и сообщение обслуживания в /status");
+            Assert(!userStatusMaint.Text!.Contains("Локальная сеть"), "обычный пользователь не должен видеть локальную сеть");
+
+            // Во время обслуживания служебные рассылки получают администраторы (включая нового) и beta-тестеры, обычные пользователи — нет.
+            int delivered = await bot.BroadcastToAllAsync("Служебное напоминание во время обслуживания");
+            Assert(delivered == 4, "во время обслуживания рассылка должна уходить 2 администраторам и 2 beta-тестерам (4), а ушла " + delivered);
+            Assert(new long[] { 100, 500, 300, 400 }.All(id => fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == id && (c.Text ?? "").Contains("Служебное напоминание"))), "администраторы и beta-тестеры не получили напоминание во время обслуживания");
+            Assert(!fake.Calls.Any(c => c.Method == "sendMessage" && (c.ChatId == 200 || c.ChatId == 600) && (c.Text ?? "").Contains("Служебное напоминание")), "во время обслуживания напоминание не должно приходить обычным пользователям");
+
+            // Досрочное завершение обслуживания кнопкой: уведомление о завершении снова получают все пользователи.
+            fake.EnqueueCallback(100, 100, "mnt:stop", 914);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 100 && (c.Text ?? "").Contains("Статус: ❌ выключено") && (c.Text ?? "").Contains("Техническое обслуживание завершено"), TimeSpan.FromSeconds(10), "обслуживание не завершилось кнопкой");
+            Assert(!bot.IsMaintenanceActive && !env.Settings.Settings.Telegram.MaintenanceEnabled, "обслуживание не выключено в настройках");
+            await WaitUntilAsync(() => allUsers.All(id => fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == id && (c.Text ?? "").Contains("Техническое обслуживание завершено") && (c.Text ?? "").Contains("Фактическое завершение") && (c.Text ?? "").Contains("Длительность"))), TimeSpan.FromSeconds(10), "не все пользователи получили уведомление о завершении обслуживания с временем и длительностью");
+
+            // После обслуживания обычные рассылки снова доходят до всех, включая нового пользователя.
+            int deliveredAfter = await bot.BroadcastToAllAsync("Обычное напоминание после обслуживания");
+            Assert(deliveredAfter == 6, "после обслуживания рассылка должна дойти до 6 получателей, а дошла до " + deliveredAfter);
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 600 && (c.Text ?? "").Contains("Обычное напоминание после обслуживания")), "новый пользователь не получил обычное уведомление");
+            Assert(fake.Calls.Any(c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Обычное напоминание после обслуживания")), "получатель уведомлений не получил обычное напоминание");
+
+            // Автоматическое завершение по истечении времени (таймер проверяет состояние каждую секунду).
+            TelegramSettings live = env.Settings.Settings.Telegram;
+            live.MaintenanceEnabled = true;
+            live.MaintenanceStartedAt = DateTimeOffset.Now.AddMinutes(-1);
+            live.MaintenanceUntil = DateTimeOffset.Now.AddSeconds(1);
+            env.Settings.Save(env.Settings.Settings);
+            Assert(bot.IsMaintenanceActive, "обслуживание должно быть активно до истечения времени");
+            int endedAdminBefore = CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Техническое обслуживание завершено"));
+            int endedUserBefore = CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Техническое обслуживание завершено"));
+            await WaitUntilAsync(() => !bot.IsMaintenanceActive && !env.Settings.Settings.Telegram.MaintenanceEnabled && env.Settings.Settings.Telegram.MaintenanceUntil == null, TimeSpan.FromSeconds(10), "обслуживание не завершилось автоматически по времени");
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 100 && (c.Text ?? "").Contains("Техническое обслуживание завершено")) > endedAdminBefore, TimeSpan.FromSeconds(10), "после авто-завершения не отправлено уведомление администратору");
+            await WaitUntilAsync(() => CountCalls(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Техническое обслуживание завершено")) > endedUserBefore, TimeSpan.FromSeconds(10), "после авто-завершения обычный пользователь не получил уведомление");
+
+            // Команда /maintenance 1h и /maintenance off.
+            fake.EnqueueMessage(100, 100, "/maintenance 1h");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Статус: ✅ включено") && (c.Text ?? "").Contains("Техническое обслуживание включено до"), TimeSpan.FromSeconds(10), "/maintenance 1h не включил обслуживание");
+            Assert(bot.IsMaintenanceActive, "после /maintenance 1h обслуживание не активно");
+            fake.EnqueueMessage(100, 100, "/maintenance off");
+            await WaitForCallAsync(fake, c => IsAdminMessage(c, "Статус: ❌ выключено") && (c.Text ?? "").Contains("Техническое обслуживание завершено"), TimeSpan.FromSeconds(10), "/maintenance off не выключил обслуживание");
+            Assert(!bot.IsMaintenanceActive, "после /maintenance off обслуживание всё ещё активно");
+        }
+        finally
+        {
+            try { await bot.StopAsync(); } catch { }
         }
     }
 

@@ -1,0 +1,92 @@
+<Window x:Class="CraftHost.Views.Dialogs.TelegramUserDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Пользователь Telegram"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        PreviewKeyDown="OnPreviewKeyDown">
+    <Border Width="480"
+            Background="{StaticResource SurfaceBrush}"
+            CornerRadius="18"
+            BorderBrush="{StaticResource BorderLightBrush}"
+            BorderThickness="1"
+            Padding="24,22,24,20"
+            MouseLeftButtonDown="OnDrag">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="30" ShadowDepth="8" Opacity="0.45" Color="#000000"/>
+        </Border.Effect>
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid Grid.Column="0" Width="64" Height="64" Margin="0,0,14,0">
+                    <Border CornerRadius="32" Background="{Binding Background}" ClipToBounds="True">
+                        <Image Source="{Binding Avatar}" Stretch="UniformToFill" Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVis}}"/>
+                    </Border>
+                    <Border CornerRadius="32" Background="{Binding Background}" Visibility="{Binding HasAvatar, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                        <TextBlock Text="{Binding Initial}" FontSize="26" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                </Grid>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding DisplayName}" FontSize="19" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
+                    <TextBlock FontSize="12.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,3,0,0">
+                        <Run Text="{Binding UsernameText, Mode=OneWay}"/><Run Text="  ·  ID "/><Run Text="{Binding Id, Mode=OneWay}"/>
+                    </TextBlock>
+                </StackPanel>
+                <Button Grid.Column="2" Style="{StaticResource IconButton}" Content="✕" FontSize="13" VerticalAlignment="Top" Click="OnClose" ToolTip="Закрыть"/>
+            </Grid>
+
+            <WrapPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Border Background="{StaticResource NeutralSoftBrush}" CornerRadius="9" Padding="10,5" Margin="0,0,7,7">
+                    <TextBlock Text="{Binding StatusText}" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
+                </Border>
+                <Border Background="{StaticResource AccentSoftBrush}" CornerRadius="9" Padding="10,5" Margin="0,0,7,7"
+                        Visibility="{Binding IsBetaTester, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="🧪 Beta-тестер" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}"/>
+                </Border>
+                <Border Background="{StaticResource DangerSoftBrush}" CornerRadius="9" Padding="10,5" Margin="0,0,7,7"
+                        Visibility="{Binding ShowWarning, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="⚠️ Ещё не писал боту" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource WarningBrush}"/>
+                </Border>
+            </WrapPanel>
+
+            <TextBlock Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Text="Выберите действие. Изменения сразу применяются в боте и в списке пользователей."/>
+
+            <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,16,0,16"/>
+
+            <WrapPanel Orientation="Horizontal">
+                <Button Style="{StaticResource PrimaryButton}" Content="✅ Одобрить" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding IsPending, Converter={StaticResource BoolToVis}}" Tag="approve" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="❌ Отклонить заявку" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding IsPending, Converter={StaticResource BoolToVis}}" Tag="reject" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="⭐ Сделать администратором" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding IsApproved, Converter={StaticResource BoolToVis}}" Tag="promote" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="👤 Снять администратора" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding IsAdmin, Converter={StaticResource BoolToVis}}" Tag="demote" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="🧪 Добавить в beta-тест" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        ToolTip="Во время технического обслуживания beta-тестеры продолжают получать служебные уведомления"
+                        Visibility="{Binding CanJoinBeta, Converter={StaticResource BoolToVis}}" Tag="beta" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="🚪 Убрать из beta-теста" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding CanLeaveBeta, Converter={StaticResource BoolToVis}}" Tag="beta" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="🗑 Удалить из списка" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        ToolTip="Удалить из списка без блокировки"
+                        Visibility="{Binding CanRemove, Converter={StaticResource BoolToVis}}" Tag="remove" Click="OnActionClick"/>
+                <Button Style="{StaticResource DangerButton}" Content="🚫 Заблокировать" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding CanBlock, Converter={StaticResource BoolToVis}}" Tag="block" Click="OnActionClick"/>
+                <Button Style="{StaticResource SecondaryButton}" Content="♻️ Разблокировать" Padding="12,7" FontSize="12" Margin="0,0,8,8"
+                        Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVis}}" Tag="unblock" Click="OnActionClick"/>
+            </WrapPanel>
+
+            <Button Style="{StaticResource GhostButton}" Content="Закрыть" HorizontalAlignment="Right" Margin="0,8,0,0" Click="OnClose"/>
+        </StackPanel>
+    </Border>
+</Window>

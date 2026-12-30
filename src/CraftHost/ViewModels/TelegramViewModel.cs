@@ -6,6 +6,11 @@ using CraftHost.Services;
 
 namespace CraftHost.ViewModels;
 
+public sealed record MaintenanceDurationOption(TimeSpan? Duration, string Title)
+{
+    public override string ToString() => Title;
+}
+
 public sealed class TelegramViewModel : ObservableObject, IDisposable
 {
     private const int MaxBotEvents = 100;
@@ -39,6 +44,13 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
     private string _statusDetail = "Бот выключен";
     private string _botUsernameText = "не подключён";
     private bool _isTesting;
+    private bool _maintenanceActive;
+    private bool _maintenanceBusy;
+    private string _maintenanceStatusText = "Обслуживание не активно";
+    private string _maintenanceDetailText = "Обслуживание не активно.";
+    private string _maintenanceMessageText = "";
+    private MaintenanceDurationOption? _selectedMaintenanceDuration;
+    private string _maintenanceCustomDurationText = "30m";
 
     public ObservableCollection<string> BotEvents { get; } = new();
 
@@ -92,6 +104,56 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
     public string BotUsernameText { get => _botUsernameText; private set => SetProperty(ref _botUsernameText, value); }
     public bool HasBotEvents => BotEvents.Count > 0;
 
+    // Техническое обслуживание
+    public IReadOnlyList<MaintenanceDurationOption> MaintenanceDurations { get; } =
+    [
+        new MaintenanceDurationOption(TimeSpan.FromMinutes(1), "1 минута"),
+        new MaintenanceDurationOption(TimeSpan.FromMinutes(5), "5 минут"),
+        new MaintenanceDurationOption(TimeSpan.FromMinutes(15), "15 минут"),
+        new MaintenanceDurationOption(TimeSpan.FromMinutes(30), "30 минут"),
+        new MaintenanceDurationOption(TimeSpan.FromHours(1), "1 час"),
+        new MaintenanceDurationOption(TimeSpan.FromHours(6), "6 часов"),
+        new MaintenanceDurationOption(TimeSpan.FromDays(1), "1 день"),
+        new MaintenanceDurationOption(null, "Своё время…")
+    ];
+
+    public MaintenanceDurationOption? SelectedMaintenanceDuration
+    {
+        get => _selectedMaintenanceDuration;
+        set
+        {
+            if (SetProperty(ref _selectedMaintenanceDuration, value)) OnPropertyChanged(nameof(IsMaintenanceCustom));
+        }
+    }
+
+    public bool IsMaintenanceCustom => SelectedMaintenanceDuration is { Duration: null };
+    public string MaintenanceCustomDurationText { get => _maintenanceCustomDurationText; set => SetProperty(ref _maintenanceCustomDurationText, value); }
+    public bool MaintenanceActive
+    {
+        get => _maintenanceActive;
+        private set
+        {
+            if (SetProperty(ref _maintenanceActive, value))
+            {
+                OnPropertyChanged(nameof(MaintenanceButtonText));
+                OnPropertyChanged(nameof(MaintenanceToggleText));
+            }
+        }
+    }
+    public string MaintenanceStatusText { get => _maintenanceStatusText; private set => SetProperty(ref _maintenanceStatusText, value); }
+    public string MaintenanceDetailText { get => _maintenanceDetailText; private set => SetProperty(ref _maintenanceDetailText, value); }
+    public string MaintenanceMessageText { get => _maintenanceMessageText; set => SetProperty(ref _maintenanceMessageText, value); }
+    public string MaintenanceButtonText => MaintenanceActive ? "⏹ Завершить обслуживание" : "🛠 Включить обслуживание";
+    public string MaintenanceToggleText => MaintenanceActive ? "Завершить обслуживание" : "Включить обслуживание";
+    public bool MaintenanceBusy
+    {
+        get => _maintenanceBusy;
+        private set
+        {
+            if (SetProperty(ref _maintenanceBusy, value)) ToggleMaintenanceCommand.RaiseCanExecuteChanged();
+        }
+    }
+
     public bool IsTesting
     {
         get => _isTesting;
@@ -103,6 +165,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
 
     public AsyncRelayCommand SaveAndApplyCommand { get; }
     public AsyncRelayCommand TestConnectionCommand { get; }
+    public AsyncRelayCommand ToggleMaintenanceCommand { get; }
     public RelayCommand ClearLogCommand { get; }
 
     public TelegramViewModel(MainViewModel main, SettingsService settingsService, TelegramBotService bot, IDialogService dialogs, TelegramUserStore users, BlueMapService blueMap)
@@ -115,6 +178,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
 
         SaveAndApplyCommand = new AsyncRelayCommand(SaveAndApplyAsync);
         TestConnectionCommand = new AsyncRelayCommand(TestConnectionAsync, () => !IsTesting);
+        ToggleMaintenanceCommand = new AsyncRelayCommand(ToggleMaintenanceAsync, () => !MaintenanceBusy);
         ClearLogCommand = new RelayCommand(() =>
         {
             BotEvents.Clear();
@@ -123,6 +187,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
 
         _bot.StatusChanged += OnBotStatusChanged;
         _bot.BotLog += OnBotLog;
+        _bot.MaintenanceChanged += OnMaintenanceChanged;
         LoadFromSettings();
         UpdateBotState(_bot.Status, _bot.StatusDetail, _bot.BotUsername);
     }
@@ -148,6 +213,98 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
         CpuThresholdText = t.CpuAlertThreshold.ToString();
         RamThresholdText = t.RamAlertThreshold.ToString();
         CooldownText = t.AlertCooldownMinutes.ToString();
+        SelectedMaintenanceDuration ??= MaintenanceDurations[3];
+        RefreshMaintenanceState();
+    }
+
+    private void OnMaintenanceChanged()
+    {
+        Application.Current?.Dispatcher.BeginInvoke(RefreshMaintenanceState);
+    }
+
+    private void RefreshMaintenanceState()
+    {
+        bool active = _bot.IsMaintenanceActive;
+        DateTimeOffset? until = _bot.MaintenanceUntil;
+        MaintenanceActive = active;
+        string note = _bot.MaintenanceMessage ?? "";
+        if (!string.Equals(_maintenanceMessageText, note, StringComparison.Ordinal)) MaintenanceMessageText = note;
+        if (active)
+        {
+            MaintenanceStatusText = until is DateTimeOffset u
+                ? $"Идёт обслуживание до {u.LocalDateTime:dd.MM.yyyy HH:mm}"
+                : "Идёт обслуживание (завершение вручную)";
+            string left = "";
+            if (until is DateTimeOffset end)
+            {
+                TimeSpan rest = end - DateTimeOffset.Now;
+                if (rest < TimeSpan.Zero) rest = TimeSpan.Zero;
+                left = rest.TotalHours >= 1 ? $" Осталось: {(int)rest.TotalHours} ч {rest.Minutes} мин." : $" Осталось: {Math.Max(1, (int)Math.Ceiling(rest.TotalMinutes))} мин.";
+            }
+            MaintenanceDetailText = "Видят все. Служебные уведомления получают администраторы и beta-тестеры." + left;
+        }
+        else
+        {
+            MaintenanceStatusText = "Обслуживание не активно";
+            MaintenanceDetailText = "При включении уведомление с временем и сообщением получат все пользователи.";
+        }
+    }
+
+    private async Task ToggleMaintenanceAsync()
+    {
+        if (MaintenanceBusy) return;
+        MaintenanceBusy = true;
+        try
+        {
+            if (_bot.IsMaintenanceActive)
+            {
+                bool ok = await _dialogs.ConfirmAsync("Завершить техническое обслуживание?",
+                    "Сервер снова станет доступен, обычные уведомления вернутся всем пользователям. Всем придёт сообщение о завершении обслуживания с временем и длительностью.",
+                    "Завершить", "Отмена");
+                if (!ok) return;
+                (bool wasActive, int delivered, int total) = await _bot.StopMaintenanceAsync();
+                RefreshMaintenanceState();
+                if (wasActive)
+                    _main.Notify(delivered > 0 ? $"Обслуживание завершено. Уведомление получили {delivered} из {total} пользователей." : "Обслуживание завершено. Уведомление не доставлено (бот выключен или нет получателей).",
+                        delivered > 0 ? SnackbarKind.Success : SnackbarKind.Warning);
+                return;
+            }
+
+            TimeSpan? duration = SelectedMaintenanceDuration?.Duration;
+            if (duration == null)
+            {
+                string raw = (MaintenanceCustomDurationText ?? "").Trim();
+                if (int.TryParse(raw, out int minutes) && minutes > 0) duration = TimeSpan.FromMinutes(minutes);
+                else if (BanService.TryParseDuration(raw, out TimeSpan? parsed) && parsed != null) duration = parsed;
+                if (duration == null)
+                {
+                    await _dialogs.AlertAsync("Проверьте время обслуживания",
+                        "Введите время, например 30m, 2h, 1d или просто число минут (45). Допустимый срок — от 1 минуты до 30 дней.");
+                    return;
+                }
+                if (duration < TimeSpan.FromMinutes(1) || duration > TimeSpan.FromDays(30))
+                {
+                    await _dialogs.AlertAsync("Проверьте время обслуживания", "Допустимый срок технического обслуживания — от 1 минуты до 30 дней.");
+                    return;
+                }
+            }
+
+            (DateTimeOffset until, int deliveredCount, int totalCount) = await _bot.StartMaintenanceAsync(duration.Value, MaintenanceMessageText);
+            MaintenanceMessageText = _bot.MaintenanceMessage;
+            RefreshMaintenanceState();
+            if (deliveredCount > 0)
+                _main.Notify($"Техническое обслуживание включено до {until.LocalDateTime:HH:mm}. Уведомление с временем и сообщением получили {deliveredCount} из {totalCount} пользователей.", SnackbarKind.Success);
+            else
+                _main.Notify($"Техническое обслуживание включено до {until.LocalDateTime:HH:mm}, но уведомление не доставлено: бот выключен или нет получателей.", SnackbarKind.Warning);
+        }
+        catch (Exception ex)
+        {
+            await _dialogs.AlertAsync("Не удалось изменить режим обслуживания", ex.Message);
+        }
+        finally
+        {
+            MaintenanceBusy = false;
+        }
     }
 
     public async Task ApplyFromSettingsAsync()
@@ -374,6 +531,7 @@ public sealed class TelegramViewModel : ObservableObject, IDisposable
     {
         _bot.StatusChanged -= OnBotStatusChanged;
         _bot.BotLog -= OnBotLog;
+        _bot.MaintenanceChanged -= OnMaintenanceChanged;
         _usersViewModel.Dispose();
     }
 }

@@ -81,6 +81,15 @@ internal sealed record TelegramCall(string Method, string Token, string RawBody,
         }
     }
 
+    public bool RemovesReplyKeyboard
+    {
+        get
+        {
+            if (Body.ValueKind != JsonValueKind.Object || !Body.TryGetProperty("reply_markup", out JsonElement markup) || markup.ValueKind != JsonValueKind.Object) return false;
+            return markup.TryGetProperty("remove_keyboard", out JsonElement remove) && remove.ValueKind == JsonValueKind.True;
+        }
+    }
+
     public int ReplyKeyboardButtonCount => ReplyKeyboardButtons().Count();
 
     private IEnumerable<string> ReplyKeyboardButtons()
@@ -192,9 +201,13 @@ internal sealed class FakeTelegramApi : IAsyncDisposable
         ApiBase = address.TrimEnd('/') + "/bot";
     }
 
-    public void EnqueueMessage(long chatId, long fromId, string text)
+    public void EnqueueMessage(long chatId, long fromId, string text, string? firstName = null, string? lastName = null, string? username = null)
     {
         int id = Interlocked.Increment(ref _updateId);
+        var from = new Dictionary<string, object> { ["id"] = fromId };
+        if (!string.IsNullOrWhiteSpace(firstName)) from["first_name"] = firstName;
+        if (!string.IsNullOrWhiteSpace(lastName)) from["last_name"] = lastName;
+        if (!string.IsNullOrWhiteSpace(username)) from["username"] = username;
         _updates.Enqueue(JsonSerializer.SerializeToElement(new
         {
             update_id = id,
@@ -202,7 +215,7 @@ internal sealed class FakeTelegramApi : IAsyncDisposable
             {
                 message_id = id,
                 chat = new { id = chatId },
-                from = new { id = fromId },
+                from,
                 text
             }
         }));

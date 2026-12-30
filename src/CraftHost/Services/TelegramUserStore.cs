@@ -22,6 +22,7 @@ public sealed class TelegramUser
     public string Username { get; set; } = "";
     public TelegramUserStatus Status { get; set; } = TelegramUserStatus.Pending;
     public bool HasContacted { get; set; } = true;
+    public bool IsBetaTester { get; set; }
     public DateTimeOffset? LastSeen { get; set; }
     public string AvatarFile { get; set; } = "";
 
@@ -48,6 +49,27 @@ public sealed class TelegramUser
 
     [JsonIgnore]
     public string UsernameText => string.IsNullOrWhiteSpace(Username) ? "без username" : "@" + Username;
+
+    /// <summary>Имя и @username для кнопок и карточек: ник всегда виден, даже если совпадает с отображаемым именем.</summary>
+    [JsonIgnore]
+    public string DisplayNameWithUsername
+    {
+        get
+        {
+            string name = DisplayName;
+            if (string.IsNullOrWhiteSpace(Username)) return name;
+            string handle = "@" + Username;
+            return name.Equals(handle, StringComparison.OrdinalIgnoreCase) || name.EndsWith("(" + handle + ")", StringComparison.OrdinalIgnoreCase)
+                ? name
+                : $"{name} ({handle})";
+        }
+    }
+
+    [JsonIgnore]
+    public bool CanBeBetaTester => Status is TelegramUserStatus.Approved or TelegramUserStatus.Admin;
+
+    [JsonIgnore]
+    public string BetaText => IsBetaTester ? "🧪 Участник beta-теста" : "";
 
     [JsonIgnore]
     public string StatusText => Status switch
@@ -317,6 +339,44 @@ public sealed class TelegramUserStore
         RaiseChanged();
     }
 
+    /// <summary>Добавляет пользователя в beta-тест или убирает из него. Beta-тестеры получают уведомления о техническом обслуживании.</summary>
+    public bool SetBeta(long id, bool enabled)
+    {
+        bool changed = false;
+        lock (_sync)
+        {
+            TelegramUser? u = _users.FirstOrDefault(x => x.Id == id);
+            if (u == null) return false;
+            if (enabled && u.Status is not (TelegramUserStatus.Approved or TelegramUserStatus.Admin)) return false;
+            if (u.IsBetaTester != enabled)
+            {
+                u.IsBetaTester = enabled;
+                SaveLocked();
+                changed = true;
+            }
+        }
+        if (changed) RaiseChanged();
+        return changed;
+    }
+
+    public bool IsBetaTester(long id)
+    {
+        lock (_sync)
+        {
+            TelegramUser? u = _users.FirstOrDefault(x => x.Id == id);
+            return u is { IsBetaTester: true, Status: TelegramUserStatus.Approved or TelegramUserStatus.Admin };
+        }
+    }
+
+    public IReadOnlyList<long> GetBetaTesterIds()
+    {
+        lock (_sync)
+        {
+            return _users.Where(u => u.IsBetaTester && u.Status is TelegramUserStatus.Approved or TelegramUserStatus.Admin)
+                .Select(u => u.Id).Distinct().ToList();
+        }
+    }
+
     private void Update(long id, Action<TelegramUser> change, bool addAdmin = false, bool removeAdmin = false, bool addRecipient = false, bool removeRecipient = false)
     {
         lock (_sync)
@@ -361,6 +421,7 @@ public sealed class TelegramUserStore
         Username = u.Username,
         Status = u.Status,
         HasContacted = u.HasContacted,
+        IsBetaTester = u.IsBetaTester,
         LastSeen = u.LastSeen,
         AvatarFile = u.AvatarFile
     };

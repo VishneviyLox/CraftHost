@@ -17,6 +17,10 @@ public sealed class TelegramUserItemViewModel
     public string StatusText { get; init; } = "";
     public TelegramUserStatus Status { get; init; }
     public bool HasContacted { get; init; }
+    public bool IsBetaTester { get; init; }
+    public bool CanBeBetaTester { get; init; }
+    public bool CanJoinBeta => CanBeBetaTester && !IsBetaTester;
+    public bool CanLeaveBeta => CanBeBetaTester && IsBetaTester;
     public bool ShowWarning => !HasContacted;
     public ImageSource? Avatar { get; init; }
     public bool HasAvatar => Avatar != null;
@@ -27,6 +31,7 @@ public sealed class TelegramUserItemViewModel
     public bool IsAdmin => Status == TelegramUserStatus.Admin;
     public bool IsBlocked => Status == TelegramUserStatus.Blocked;
     public bool CanRemove => IsApproved || IsAdmin;
+    public bool CanBlock => !IsBlocked;
 }
 
 public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
@@ -83,6 +88,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
     public AsyncRelayCommand<TelegramUserItemViewModel> UnblockCommand { get; }
     public AsyncRelayCommand<TelegramUserItemViewModel> PromoteCommand { get; }
     public AsyncRelayCommand<TelegramUserItemViewModel> DemoteCommand { get; }
+    public AsyncRelayCommand<TelegramUserItemViewModel> ToggleBetaCommand { get; }
     public AsyncRelayCommand<TelegramUserItemViewModel> RemoveCommand { get; }
 
     public TelegramUsersViewModel(MainViewModel main, TelegramUserStore store, TelegramBotService bot, IDialogService dialogs, SettingsService settings)
@@ -101,6 +107,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         UnblockCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => UnblockAsync(u));
         PromoteCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => PromoteAsync(u));
         DemoteCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => DemoteAsync(u));
+        ToggleBetaCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => ToggleBetaAsync(u));
         RemoveCommand = new AsyncRelayCommand<TelegramUserItemViewModel>(u => RemoveAsync(u));
         _store.UsersChanged += OnChanged;
         Refresh();
@@ -178,6 +185,8 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
             StatusText = u.StatusText,
             Status = u.Status,
             HasContacted = u.HasContacted,
+            IsBetaTester = u.IsBetaTester,
+            CanBeBetaTester = u.CanBeBetaTester,
             Avatar = avatar,
             Initial = initial,
             Background = new SolidColorBrush(c)
@@ -229,7 +238,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
 
     private string ServerName => _settings.Settings.Server.ServerDisplayName;
 
-    private async Task ApproveAsync(TelegramUserItemViewModel? item)
+    public async Task ApproveAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         _store.Approve(item.Id);
@@ -242,7 +251,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private async Task BlockAsync(TelegramUserItemViewModel? item, string message)
+    public async Task BlockAsync(TelegramUserItemViewModel? item, string message)
     {
         if (item == null) return;
         bool ok = await _dialogs.ConfirmAsync("Заблокировать пользователя?", $"Заблокировать {item.DisplayName} ({item.UsernameText})?\nБот будет отвечать ему: «Вы заблокированы, свяжитесь с администрацией для разблокировки» и не будет присылать уведомления.", "Заблокировать", "Отмена");
@@ -253,7 +262,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private async Task RejectAsync(TelegramUserItemViewModel? item)
+    public async Task RejectAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         _store.Reject(item.Id);
@@ -263,7 +272,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private async Task RemoveAsync(TelegramUserItemViewModel? item)
+    public async Task RemoveAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         bool ok = await _dialogs.ConfirmAsync("Удалить пользователя?", $"Удалить {item.DisplayName} ({item.UsernameText}) из списка пользователей?\nПользователь не будет заблокирован, но перестанет получать уведомления. Чтобы вернуть доступ, его нужно будет снова добавить или одобрить заявку.", "Удалить", "Отмена");
@@ -274,7 +283,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private async Task UnblockAsync(TelegramUserItemViewModel? item)
+    public async Task UnblockAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         _store.Unblock(item.Id);
@@ -283,7 +292,7 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private async Task PromoteAsync(TelegramUserItemViewModel? item)
+    public async Task PromoteAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         _store.Promote(item.Id);
@@ -292,12 +301,38 @@ public sealed class TelegramUsersViewModel : ObservableObject, IDisposable
         Refresh();
     }
 
-    private async Task DemoteAsync(TelegramUserItemViewModel? item)
+    public async Task DemoteAsync(TelegramUserItemViewModel? item)
     {
         if (item == null) return;
         _store.Demote(item.Id);
         if (item.HasContacted) await _bot.SendTextToUserAsync(item.Id, "Права администратора сняты.");
         _main.Notify($"Пользователь {item.DisplayName} больше не администратор.", SnackbarKind.Info);
+        Refresh();
+    }
+
+    public async Task ToggleBetaAsync(TelegramUserItemViewModel? item)
+    {
+        if (item == null) return;
+        if (!item.CanBeBetaTester)
+        {
+            _main.Notify("В beta-тест можно добавить только одобренного пользователя или администратора.", SnackbarKind.Warning);
+            return;
+        }
+        bool enable = !item.IsBetaTester;
+        if (!_store.SetBeta(item.Id, enable))
+        {
+            Refresh();
+            return;
+        }
+        if (item.HasContacted)
+        {
+            await _bot.SendTextToUserAsync(item.Id, enable
+                ? "🧪 Вы добавлены в beta-тест. Теперь вам будут приходить уведомления о техническом обслуживании сервера."
+                : "👋 Вы больше не участвуете в beta-тесте.");
+        }
+        _main.Notify(enable
+            ? $"Пользователь {item.DisplayName} добавлен в beta-тест."
+            : $"Пользователь {item.DisplayName} убран из beta-теста.", enable ? SnackbarKind.Success : SnackbarKind.Info);
         Refresh();
     }
 
