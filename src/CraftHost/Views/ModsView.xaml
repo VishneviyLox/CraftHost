@@ -1,0 +1,97 @@
+<UserControl x:Class="CraftHost.Views.ModsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="{StaticResource UiFont}">
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="32,28,32,36">
+        <StackPanel>
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="Моды и сборка" Style="{StaticResource PageTitle}"/>
+                    <TextBlock Text="{Binding ModsDirectory}" Style="{StaticResource PageSubtitle}" FontFamily="{StaticResource MonoFont}" Margin="0,6,0,0"/>
+                </StackPanel>
+            </Grid>
+
+            <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Style="{StaticResource Card}" Margin="0,0,10,16">
+                    <StackPanel>
+                        <TextBlock Text="Обновление сборки с GitHub" Style="{StaticResource CardTitle}"/>
+                        <TextBlock Text="Ссылка на публичный репозиторий, конкретный релиз или прямой .zip/.mrpack из релиза. Проверка обновлений и установка безопасно сохраняют мир и порты." Style="{StaticResource HintText}" Margin="0,5,0,12"/>
+                        <TextBlock Style="{StaticResource LabelText}" Text="GitHub URL"/>
+                        <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding GitHubUrl, UpdateSourceTrigger=PropertyChanged}" Margin="0,5,0,10"/>
+                        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <StackPanel><TextBlock Style="{StaticResource LabelText}" Text="Фильтр файла релиза (необязательно)"/><TextBox Style="{StaticResource ModernTextBox}" Text="{Binding AssetPattern, UpdateSourceTrigger=PropertyChanged}" Margin="0,5,0,0"/></StackPanel>
+                            <Button Grid.Column="1" Content="Сохранить и проверить" Command="{Binding SaveModpackSourceCommand}" Style="{StaticResource PrimaryButton}" Margin="10,18,0,0" Height="40"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                            <Button Content="Проверить обновления" Command="{Binding CheckUpdatesCommand}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
+                            <Button Content="Установить обновление" Command="{Binding InstallUpdateCommand}" Style="{StaticResource PrimaryButton}" Margin="0,0,8,0"/>
+                            <Button Content="Импорт .zip/.mrpack" Command="{Binding ImportLocalPackCommand}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
+                            <Button Content="Отправить в Telegram" Command="{Binding PublishPackCommand}" Style="{StaticResource SecondaryButton}" ToolTip="Собрать клиентский архив и отправить игрокам, выбравшим этот сервер в боте"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding ModpackVersionText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,10,0,0"/>
+                    </StackPanel>
+                </Border>
+
+                <Border Grid.Column="1" Style="{StaticResource Card}" Margin="10,0,0,16">
+                    <StackPanel>
+                        <TextBlock Text="Как обновляются игроки?" Style="{StaticResource CardTitle}"/>
+                        <TextBlock TextWrapping="Wrap" LineHeight="20" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,8,0,12" Text="Minecraft не позволяет серверу самому докачать отсутствующие моды при входе — моды должны совпадать у клиента и сервера. CraftHost решает это безопасно:"/>
+                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextBrush}" Text="1. Нажмите «В Telegram» — подписчики выбранного сервера получат ZIP в личку (до 48 МБ).&#10;&#10;2. Или игроки сами зайдут в бота → «Сборка» → «Скачать архив».&#10;&#10;3. Ссылка на GitHub-релиз есть на карточке «Инвайт» для больших сборок."/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Background="{StaticResource WarningSoftBrush}" CornerRadius="10" Padding="14,10" Margin="0,0,0,14" Visibility="{Binding HasProgress, Converter={StaticResource BoolToVis}}">
+                <StackPanel Orientation="Horizontal"><ProgressBar Style="{StaticResource ModernProgressBar}" IsIndeterminate="True" Width="90" Margin="0,0,14,0" VerticalAlignment="Center"/><TextBlock Text="{Binding ProgressText}" Foreground="{StaticResource WarningBrush}" VerticalAlignment="Center"/></StackPanel>
+            </Border>
+
+            <Border Style="{StaticResource Card}">
+                <StackPanel>
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Content="Папка модов" Command="{Binding OpenModsFolderCommand}" Style="{StaticResource GhostButton}"/>
+                        <Button DockPanel.Dock="Right" Content="Добавить .jar" Command="{Binding AddModsCommand}" Style="{StaticResource SecondaryButton}" Margin="0,0,8,0"/>
+                        <StackPanel DockPanel.Dock="Left" Margin="0,0,24,0">
+                            <TextBlock Text="Установленные моды" Style="{StaticResource SectionTitle}"/>
+                            <TextBlock Text="{Binding SummaryText}" Style="{StaticResource HintText}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <StackPanel Width="250" Margin="12,0,0,0"><TextBlock Text="Поиск по названию или файлу" Style="{StaticResource LabelText}" Margin="0,0,0,5"/><TextBox Style="{StaticResource ModernTextBox}" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" ToolTip="Поиск по названию или имени файла"/></StackPanel>
+                    </DockPanel>
+                    <TextBlock Text="Изменения включают/выключают мод переименованием .jar ↔ .jar.disabled. Если сервер работает — перезапустите его для применения." Style="{StaticResource HintText}" Margin="0,10,0,12"/>
+
+                    <Grid Margin="4,0,4,8" TextElement.FontSize="11" TextElement.Foreground="{StaticResource TextMutedBrush}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/><ColumnDefinition Width="150"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="МОД"/>
+                        <TextBlock Grid.Column="1" Text="РАЗМЕР"/>
+                        <TextBlock Grid.Column="2" Text="СТАТУС"/>
+                        <TextBlock Grid.Column="3" Text="ДЕЙСТВИЯ"/>
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding Mods}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Style="{StaticResource InnerCard}" Padding="12,9" Margin="0,0,0,6">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="130"/><ColumnDefinition Width="150"/><ColumnDefinition Width="220"/></Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding FileName}"/>
+                                            <TextBlock Text="{Binding FileName}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" FontSize="12"/>
+                                        <TextBlock Grid.Column="2" Text="{Binding StatusText}" VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold" Foreground="{Binding StatusBrush}"/>
+                                        <StackPanel Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="{Binding ToggleText}" Command="{Binding DataContext.ToggleModCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Style="{StaticResource SecondaryButton}" Height="32" Padding="12,0" Margin="0,0,8,0"/>
+                                            <Button Content="Удалить" Command="{Binding DataContext.DeleteModCommand, RelativeSource={RelativeSource AncestorType=UserControl}}" CommandParameter="{Binding}" Style="{StaticResource GhostButton}" Height="32" Padding="10,0" Foreground="{StaticResource DangerBrush}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Text="Моды не найдены — добавьте .jar кнопкой выше или установите сборку." Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Center" Margin="0,20" Visibility="{Binding HasNoMods, Converter={StaticResource BoolToVis}}"/>
+                    <TextBlock Text="{Binding StatusText}" Foreground="{StaticResource SkyBrush}" TextWrapping="Wrap" Margin="4,10,0,0"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

@@ -24,6 +24,20 @@ public partial class PlayersView : UserControl
             if (_viewModel?.SelectedPlayer != null) AnimateDetail();
             if (_viewModel?.IsInventoryOpen == true) AnimateInventory();
         };
+        PreviewMouseLeftButtonDown += OnUserControlPreviewLeftDown;
+        PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape && _viewModel?.IsPlayerStatsDetailOpen == true)
+            {
+                _viewModel.ClosePlayerStatsDetailCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Escape && SlotActionPopup != null && SlotActionPopup.Visibility == Visibility.Visible)
+            {
+                CloseSlotActionPopup();
+                e.Handled = true;
+            }
+        };
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -42,7 +56,13 @@ public partial class PlayersView : UserControl
         else if (e.PropertyName == nameof(PlayersViewModel.IsInventoryOpen))
         {
             if (_viewModel?.IsInventoryOpen == true) AnimateInventory();
-            else HideHoverCardImmediately();
+            else { HideHoverCardImmediately(); HideSlotActionPopupImmediately(); }
+        }
+        else if (e.PropertyName == nameof(PlayersViewModel.IsPlayerStatsDetailOpen) && _viewModel?.IsPlayerStatsDetailOpen == true)
+        {
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            StatsDetailDialogBorder.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)) { EasingFunction = ease });
+            StatsDetailTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(20, 0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
         }
     }
 
@@ -104,54 +124,220 @@ public partial class PlayersView : UserControl
 
     private void OnSlotDragOver(object sender, DragEventArgs e)
     {
-        e.Effects = e.Data.GetDataPresent(typeof(InventorySlotViewModel)) ? DragDropEffects.Move : DragDropEffects.None;
+        bool fromSlot = e.Data.GetDataPresent(typeof(InventorySlotViewModel));
+        bool fromPicker = e.Data.GetDataPresent(typeof(ItemPickerEntry));
+        e.Effects = fromSlot ? DragDropEffects.Move : fromPicker ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
+        HideHoverCardImmediately();
     }
 
     private void OnSlotDrop(object sender, DragEventArgs e)
     {
         if (_viewModel == null || SlotFromSender(sender) is not { } target) return;
+        if (e.Data.GetData(typeof(ItemPickerEntry)) is ItemPickerEntry fromList)
+        {
+            e.Handled = true;
+            HideHoverCardImmediately();
+            HideSlotActionPopupImmediately();
+            PulseSlot(sender as Button);
+            _ = _viewModel.PlacePickerItemIntoSlotAsync(fromList, target);
+            return;
+        }
         if (e.Data.GetData(typeof(InventorySlotViewModel)) is not InventorySlotViewModel source) return;
         e.Handled = true;
         _viewModel.SwapSlots(source, target);
+        PulseSlot(sender as Button);
     }
+
+    private static void PulseSlot(Button? button)
+    {
+        if (button?.Template?.FindName("SlotScale", button) is not ScaleTransform scale) return;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.18, 1, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.18, 1, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+    }
+
+    private Point _pickerDragStart;
+    private ItemPickerEntry? _pickerDragCandidate;
+
+    private void OnPickerPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        _pickerDragStart = e.GetPosition(this);
+        if (e.ClickCount == 2 && _viewModel?.SelectedPickerItem is { } doubleClicked)
+        {
+            e.Handled = true;
+            _pickerDragCandidate = null;
+            // Двойной клик тоже сразу помещает предмет в выбранный/свободный слот и сохраняет в игре.
+            _ = _viewModel.PlacePickerItemIntoSlotAsync(doubleClicked, _viewModel.SelectedSlot);
+            return;
+        }
+        _pickerDragCandidate = (e.OriginalSource is DependencyObject dep ? FindPickerEntry(dep) : null) ?? _viewModel?.SelectedPickerItem;
+    }
+
+    private void OnPickerPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed || _pickerDragCandidate == null) return;
+        Point pos = e.GetPosition(this);
+        if (Math.Abs(pos.X - _pickerDragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(pos.Y - _pickerDragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+
+        ItemPickerEntry entry = _pickerDragCandidate;
+        _pickerDragCandidate = null;
+        HideHoverCardImmediately();
+        HideSlotActionPopupImmediately();
+        if (sender is DependencyObject source)
+            DragDrop.DoDragDrop(source, new DataObject(typeof(ItemPickerEntry), entry), DragDropEffects.Copy);
+    }
+
+    private void OnPickerPreviewMouseUp(object sender, MouseButtonEventArgs e) => _pickerDragCandidate = null;
+
+    private void OnStatsDetailOverlayMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, StatsDetailOverlay) && _viewModel != null)
+        {
+            _viewModel.ClosePlayerStatsDetailCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private static ItemPickerEntry? FindPickerEntry(DependencyObject node)
+    {
+        DependencyObject? cur = node;
+        while (cur != null)
+        {
+            if (cur is ListBoxItem { DataContext: ItemPickerEntry entry }) return entry;
+            cur = VisualTreeHelper.GetParent(cur);
+        }
+        return null;
+    }
+
+    private int _popupAnimVersion;
 
     private void OnSlotRightClick(object sender, MouseButtonEventArgs e)
     {
         if (_viewModel == null || SlotFromSender(sender) is not { } slot) return;
         e.Handled = true;
+        HideHoverCardImmediately();
         _viewModel.SelectSlotForEdit(slot);
+        Point pos = e.GetPosition(InventoryOverlay);
+        ShowSlotActionPopupAt(slot, pos);
+    }
 
-        var menu = new ContextMenu
+    private void ShowSlotActionPopupAt(InventorySlotViewModel slot, Point overlayPos)
+    {
+        _popupAnimVersion++;
+        SlotActionPopup.DataContext = slot;
+        double w = InventoryOverlay.ActualWidth > 0 ? InventoryOverlay.ActualWidth : 1150;
+        double h = InventoryOverlay.ActualHeight > 0 ? InventoryOverlay.ActualHeight : 780;
+        double x = Math.Min(Math.Max(10, overlayPos.X + 14), Math.Max(10, w - 300));
+        double y = Math.Min(Math.Max(10, overlayPos.Y + 12), Math.Max(10, h - 340));
+        SlotActionPopup.Margin = new Thickness(x, y, 0, 0);
+        SlotActionPopup.Visibility = Visibility.Visible;
+
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        SlotActionPopup.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(165)) { EasingFunction = ease });
+        ActionPopupTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10, 0, TimeSpan.FromMilliseconds(200)) { EasingFunction = ease });
+        ActionPopupScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+        ActionPopupScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
+    }
+
+    private void CloseSlotActionPopup()
+    {
+        if (SlotActionPopup.Visibility != Visibility.Visible) return;
+        int version = ++_popupAnimVersion;
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        var fade = new DoubleAnimation(OpacityCurrent(), 0, TimeSpan.FromMilliseconds(125)) { EasingFunction = ease };
+        fade.Completed += (_, _) =>
         {
-            Background = TryFindResource("SurfaceBrush") as Brush ?? Brushes.Black,
-            Foreground = TryFindResource("TextBrush") as Brush ?? Brushes.White,
-            BorderBrush = TryFindResource("BorderLightBrush") as Brush,
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(4)
+            if (version == _popupAnimVersion)
+            {
+                SlotActionPopup.Visibility = Visibility.Collapsed;
+                SlotActionPopup.BeginAnimation(OpacityProperty, null);
+            }
         };
+        SlotActionPopup.BeginAnimation(OpacityProperty, fade);
+        ActionPopupTransform.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 5, TimeSpan.FromMilliseconds(125)) { EasingFunction = ease });
+    }
 
-        MenuItem MakeItem(string header, Action action, bool enabled = true)
+    private double OpacityCurrent() => SlotActionPopup.Opacity is > 0.05 and < 0.95 ? SlotActionPopup.Opacity : 1.0;
+
+    private void HideSlotActionPopupImmediately()
+    {
+        if (SlotActionPopup == null) return;
+        _popupAnimVersion++;
+        SlotActionPopup.BeginAnimation(OpacityProperty, null);
+        SlotActionPopup.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnUserControlPreviewLeftDown(object sender, MouseButtonEventArgs e)
+    {
+        if (SlotActionPopup == null || SlotActionPopup.Visibility != Visibility.Visible) return;
+        if (e.OriginalSource is DependencyObject src && IsInside(SlotActionPopup, src)) return;
+        CloseSlotActionPopup();
+    }
+
+    private static bool IsInside(DependencyObject root, DependencyObject child)
+    {
+        DependencyObject? cur = child;
+        while (cur != null)
         {
-            var item = new MenuItem { Header = header, IsEnabled = enabled, Foreground = TryFindResource("TextBrush") as Brush ?? Brushes.White };
-            item.Click += (_, _) => action();
-            return item;
+            if (ReferenceEquals(cur, root)) return true;
+            cur = cur is Visual || cur is System.Windows.Media.Media3D.Visual3D
+                ? VisualTreeHelper.GetParent(cur)
+                : (cur as FrameworkContentElement)?.Parent;
         }
+        return false;
+    }
 
-        menu.Items.Add(MakeItem("✏️ Изменить предмет", () => _viewModel.SelectSlotForEdit(slot)));
-        menu.Items.Add(MakeItem("🗑 Удалить предмет", () => _viewModel.ClearSlotItem(slot), slot.HasItem));
-        menu.Items.Add(MakeItem("📋 Копировать ID", () => _viewModel.CopyItemId(slot), slot.HasItem));
-        menu.Items.Add(MakeItem("➕ Добавить такой же в свободный слот", () =>
-        {
-            _viewModel.EditItemId = slot.ItemId;
-            _viewModel.EditItemCount = slot.Count.ToString();
-            if (_viewModel.AddToFreeSlotCommand.CanExecute(null)) _viewModel.AddToFreeSlotCommand.Execute(null);
-        }, slot.HasItem));
-        menu.Items.Add(new Separator());
-        menu.Items.Add(MakeItem("✖ Закрыть меню", () => { }));
+    private InventorySlotViewModel? SlotFromPopupData() => SlotActionPopup.DataContext as InventorySlotViewModel;
 
-        menu.PlacementTarget = sender as UIElement;
-        menu.IsOpen = true;
+    private void OnPopupQuickCount(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null || SlotFromPopupData() is not { } slot || !slot.HasItem) return;
+        string n = (sender as FrameworkElement)?.Tag?.ToString() ?? "1";
+        _viewModel.SelectSlotForEdit(slot);
+        _viewModel.EditItemCount = n;
+        if (_viewModel.ApplySlotCommand.CanExecute(null)) _viewModel.ApplySlotCommand.Execute(null);
+        CloseSlotActionPopup();
+    }
+
+    private void OnPopupEditItem(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null || SlotFromPopupData() is not { } slot) return;
+        _viewModel.SelectSlotForEdit(slot);
+        CloseSlotActionPopup();
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, () => EditorPanel?.BringIntoView());
+    }
+
+    private void OnPopupDuplicate(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null || SlotFromPopupData() is not { HasItem: true } slot) return;
+        _viewModel.SelectSlotForEdit(slot);
+        _viewModel.EditItemId = slot.ItemId;
+        _viewModel.EditItemCount = slot.Count.ToString();
+        if (_viewModel.AddToFreeSlotCommand.CanExecute(null)) _viewModel.AddToFreeSlotCommand.Execute(null);
+        CloseSlotActionPopup();
+    }
+
+    private void OnPopupCopyId(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null || SlotFromPopupData() is not { HasItem: true } slot) return;
+        _viewModel.CopyItemId(slot);
+        CloseSlotActionPopup();
+    }
+
+    private void OnPopupClearSlot(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel == null || SlotFromPopupData() is not { HasItem: true } slot) return;
+        _viewModel.ClearSlotItem(slot);
+        CloseSlotActionPopup();
+    }
+
+    /// <summary>Для визуального рендер-теста (AppUiCapture): открыть карточку ПКМ в заданной точке без реального клика.</summary>
+    public void ShowActionPopupForPreview(InventorySlotViewModel slot)
+    {
+        HideHoverCardImmediately();
+        ShowSlotActionPopupAt(slot, new Point(430, 220));
     }
 
     private void AnimateDetail()

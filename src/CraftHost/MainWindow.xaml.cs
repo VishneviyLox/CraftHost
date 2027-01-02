@@ -28,6 +28,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OnBackToServersClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.Navigate("servers");
+    }
+
+    private void OnOpenServerHome(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.Navigate("servers");
+    }
+
     private void OnMinimize(object sender, RoutedEventArgs e)
     {
         WindowState = WindowState.Minimized;

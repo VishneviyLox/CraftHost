@@ -93,7 +93,8 @@ public static class ServerCoreTypeExtensions
     /// <summary>Ядра, которые запускаются как обычный Minecraft-сервер и требуют eula.txt.</summary>
     public static bool IsMinecraftJarCore(this ServerCoreType type) => type is
         ServerCoreType.Vanilla or ServerCoreType.Paper or ServerCoreType.Purpur or
-        ServerCoreType.Fabric or ServerCoreType.Forge or ServerCoreType.NeoForge or ServerCoreType.Quilt;
+        ServerCoreType.Fabric or ServerCoreType.Forge or ServerCoreType.NeoForge or ServerCoreType.Quilt or
+        ServerCoreType.CustomJar;
 
     public static bool UsesJava(this ServerCoreType type) => type != ServerCoreType.Script;
 

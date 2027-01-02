@@ -15,6 +15,9 @@ public sealed partial class ServerManager : IDisposable
     private readonly AppLog _appLog;
     private readonly BackupService _backupService;
     private readonly LaunchPlanBuilder _launchBuilder;
+    private readonly Func<ServerSettings>? _settingsProvider;
+    private readonly string _profileId;
+    private ServerSettings CurrentServer => _settingsProvider?.Invoke() ?? _settingsService.Settings.Server;
 
     private readonly SemaphoreSlim _lifecycle = new(1, 1);
     private readonly object _sync = new();
@@ -48,13 +51,17 @@ public sealed partial class ServerManager : IDisposable
         AppPaths paths,
         AppLog appLog,
         BackupService backupService,
-        LaunchPlanBuilder launchBuilder)
+        LaunchPlanBuilder launchBuilder,
+        Func<ServerSettings>? settingsProvider = null,
+        string? profileId = null)
     {
         _settingsService = settingsService;
         _paths = paths;
         _appLog = appLog;
         _backupService = backupService;
         _launchBuilder = launchBuilder;
+        _settingsProvider = settingsProvider;
+        _profileId = string.IsNullOrWhiteSpace(profileId) ? "" : profileId + "-";
     }
 
     public ServerStatus Status
@@ -89,7 +96,7 @@ public sealed partial class ServerManager : IDisposable
         get { lock (_sync) return _logFilePath; }
     }
 
-    public string? ValidateConfiguration() => _launchBuilder.Validate(_settingsService.Settings.Server);
+    public string? ValidateConfiguration() => _launchBuilder.Validate(CurrentServer);
 
     public IReadOnlyList<string> GetPlayerNames()
     {
@@ -161,7 +168,7 @@ public sealed partial class ServerManager : IDisposable
         }
 
         // Для Minecraft-серверов /say заменяется на цветной tellraw; скриптам и прочим ядрам команда уходит как есть.
-        string rewritten = _settingsService.Settings.Server.CoreType == ServerCoreType.Script
+        string rewritten = CurrentServer.CoreType == ServerCoreType.Script
             ? command.Trim()
             : ServerCommandHelper.RewriteForServer(
                 command.Trim(),
@@ -183,7 +190,7 @@ public sealed partial class ServerManager : IDisposable
     /// <summary>Создаёт резервную копию. Если сервер работает — временно приостанавливает запись мира.</summary>
     public async Task<BackupInfo> CreateBackupAsync(string prefix = "backup")
     {
-        ServerSettings settings = _settingsService.Settings.Server;
+        ServerSettings settings = CurrentServer;
         if (string.IsNullOrWhiteSpace(settings.ServerDirectory) || !Directory.Exists(settings.ServerDirectory))
             throw new InvalidOperationException("Папка сервера не найдена — создавать резервную копию не из чего.");
         if (Status is ServerStatus.Starting or ServerStatus.Stopping)
@@ -228,7 +235,7 @@ public sealed partial class ServerManager : IDisposable
         if (current is ServerStatus.Running or ServerStatus.Starting or ServerStatus.Stopping)
             throw new InvalidOperationException("Сервер уже запущен или находится в процессе запуска/остановки.");
 
-        ServerSettings settings = _settingsService.Settings.Server;
+        ServerSettings settings = CurrentServer;
         LaunchPlan plan = _launchBuilder.Build(settings, eulaAccepted);
 
         if (settings.Port is >= 1 and <= 65535 && IsPortInUse(settings.Port))
@@ -254,7 +261,7 @@ public sealed partial class ServerManager : IDisposable
             }
         }
 
-        string logPath = Path.Combine(_paths.LogsDirectory, $"server-{DateTime.Now:yyyyMMdd-HHmmss}.log");
+        string logPath = Path.Combine(_paths.LogsDirectory, $"server-{_profileId}{DateTime.Now:yyyyMMdd-HHmmss}.log");
         Directory.CreateDirectory(_paths.LogsDirectory);
         try
         {
@@ -340,7 +347,7 @@ public sealed partial class ServerManager : IDisposable
             process = _process;
             exitTcs = _exitHandledTcs;
             exitObservedTcs = _processExitObservedTcs;
-            timeoutSeconds = Math.Clamp(_settingsService.Settings.Server.StopTimeoutSeconds, 5, 300);
+            timeoutSeconds = Math.Clamp(CurrentServer.StopTimeoutSeconds, 5, 300);
             if (process == null || exitTcs == null || exitObservedTcs == null) return;
             _stopRequested = true;
             oldStatus = _status;
@@ -380,7 +387,7 @@ public sealed partial class ServerManager : IDisposable
             }
         }
 
-        if (_settingsService.Settings.Server.BackupOnStop && !_disposed)
+        if (CurrentServer.BackupOnStop && !_disposed)
         {
             try
             {
@@ -528,7 +535,7 @@ public sealed partial class ServerManager : IDisposable
             Uptime = uptime
         });
 
-        if (!wasRequested && !_disposed && _settingsService.Settings.Server.AutoRestart)
+        if (!wasRequested && !_disposed && CurrentServer.AutoRestart)
         {
             _consecutiveCrashes++;
             if (_consecutiveCrashes <= 3)

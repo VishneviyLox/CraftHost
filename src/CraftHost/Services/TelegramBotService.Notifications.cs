@@ -12,32 +12,34 @@ public sealed partial class TelegramBotService
     private void OnServerStatusChanged(ServerStatusChangedEventArgs args)
     {
         if (!_acceptNotifications || args.NewStatus != ServerStatus.Running || !_telegram.NotifyStartStop) return;
-        _ = Task.Run(NotifyStartedAsync);
+        string profileId = _settingsService.Settings.ActiveProfileId;
+        _ = Task.Run(() => SafeNotifyAsync(() => NotifyStartedAsync(profileId, _server)));
     }
 
     private void OnServerProcessExited(ServerExitEventArgs args)
     {
         if (!_acceptNotifications) return;
+        string profileId = _settingsService.Settings.ActiveProfileId;
         if (args.WasRequested)
         {
-            if (_telegram.NotifyStartStop) _ = Task.Run(() => NotifyStoppedAsync(args));
+            if (_telegram.NotifyStartStop) _ = Task.Run(() => SafeNotifyAsync(() => NotifyStoppedAsync(args, profileId)));
         }
         else if (_telegram.NotifyCrash)
         {
-            _ = Task.Run(() => NotifyCrashedAsync(args));
+            _ = Task.Run(() => SafeNotifyAsync(() => NotifyCrashedAsync(args, profileId)));
         }
     }
 
     private void OnPlayerJoined(string player)
     {
         if (!_acceptNotifications || !_telegram.NotifyPlayers || _server.Status != ServerStatus.Running) return;
-        _ = Task.Run(() => NotifyPlayerAsync(player, joined: true));
+        _ = Task.Run(() => SafeNotifyAsync(() => NotifyPlayerAsync(player, joined: true, _settingsService.Settings.ActiveProfileId, _server)));
     }
 
     private void OnPlayerLeft(string player)
     {
         if (!_acceptNotifications || !_telegram.NotifyPlayers || _server.Status != ServerStatus.Running) return;
-        _ = Task.Run(() => NotifyPlayerAsync(player, joined: false));
+        _ = Task.Run(() => SafeNotifyAsync(() => NotifyPlayerAsync(player, joined: false, _settingsService.Settings.ActiveProfileId, _server)));
     }
 
     private void OnBackupCreated(BackupInfo info)
@@ -65,10 +67,12 @@ public sealed partial class TelegramBotService
         });
     }
 
-    private async Task NotifyStartedAsync()
+    private async Task NotifyStartedAsync(string? serverId = null, ServerManager? manager = null)
     {
         if (!_acceptNotifications || !_telegram.Enabled) return;
-        ServerSettings s = _settingsService.Settings.Server;
+        ServerProfile? profile = _settingsService.Settings.Profiles.FirstOrDefault(p => p.Id == serverId);
+        ServerSettings s = profile?.Settings ?? _settingsService.Settings.Server;
+        string effectiveServerId = profile?.Id ?? serverId ?? "";
         string localIp = _addresses.GetLocalAddress();
         string publicIp = await _addresses.GetPublicIpAsync().ConfigureAwait(false) ?? localIp;
         string? radmin = _addresses.GetRadminAddress();
@@ -118,21 +122,22 @@ public sealed partial class TelegramBotService
             sb.Append("Приятной игры! 🎮");
         }
 
-        await SendToAdminsOnlyAsync(_telegram.BotToken, adminSb.ToString()).ConfigureAwait(false);
-        await SendToNonAdminRecipientsAsync(_telegram.BotToken, publicSb.ToString()).ConfigureAwait(false);
+        await SendToAdminsOnlyAsync(_telegram.BotToken, adminSb.ToString(), serverId: effectiveServerId).ConfigureAwait(false);
+        await SendToNonAdminRecipientsAsync(_telegram.BotToken, publicSb.ToString(), effectiveServerId).ConfigureAwait(false);
     }
 
-    private async Task NotifyStoppedAsync(ServerExitEventArgs args)
+    private async Task NotifyStoppedAsync(ServerExitEventArgs args, string? serverId = null)
     {
         if (!_acceptNotifications || !_telegram.Enabled) return;
-        string text = "🛑 <b>Сервер остановлен</b>\n\n" +
+        ServerProfile? profile = _settingsService.Settings.Profiles.FirstOrDefault(p => p.Id == serverId);
+        string text = $"🛑 <b>Сервер остановлен</b>\n\n🏷 <b>{Html(profile?.Name ?? _settingsService.Settings.Server.ServerDisplayName)}</b>\n" +
                       $"⏱ <b>Аптайм:</b> {FormatUptime(args.Uptime)}\n" +
                       $"🔚 <b>Код выхода:</b> {args.ExitCode}\n\n" +
                       "Запустить сервер снова может администратор — из приложения CraftHost или командой в Telegram.";
-        await SendToRecipientsAsync(_telegram.BotToken, text).ConfigureAwait(false);
+        await SendToRecipientsAsync(_telegram.BotToken, text, serverId: serverId).ConfigureAwait(false);
     }
 
-    private async Task NotifyCrashedAsync(ServerExitEventArgs args)
+    private async Task NotifyCrashedAsync(ServerExitEventArgs args, string? serverId = null)
     {
         if (!_acceptNotifications || !_telegram.Enabled) return;
         string tail = args.LastLog ?? "";
@@ -155,22 +160,24 @@ public sealed partial class TelegramBotService
         }
         sb.AppendLine();
         sb.Append("Проверьте консоль в CraftHost. Сервер может перезапустить администратор.");
+        string prefix = string.IsNullOrWhiteSpace(serverId) ? "" : $"🏷 <b>{Html(_settingsService.Settings.Profiles.FirstOrDefault(p => p.Id == serverId)?.Name ?? "Сервер")}</b>\n\n";
+        sb.Insert(0, prefix);
         await SendToAdminsOnlyAsync(_telegram.BotToken, sb.ToString(), new object[][]
         {
             [Button("🔄 Перезапустить", "restart"), Button("📜 Логи", "logs")]
-        }).ConfigureAwait(false);
-        await SendToNonAdminRecipientsAsync(_telegram.BotToken, sb.ToString()).ConfigureAwait(false);
+        }, serverId).ConfigureAwait(false);
+        await SendToNonAdminRecipientsAsync(_telegram.BotToken, sb.ToString(), serverId).ConfigureAwait(false);
     }
 
-    private async Task NotifyPlayerAsync(string player, bool joined)
+    private async Task NotifyPlayerAsync(string player, bool joined, string? serverId = null, ServerManager? manager = null)
     {
         if (!_acceptNotifications || !_telegram.Enabled) return;
-        int online = _server.GetPlayerCount();
+        int online = (manager ?? _server).GetPlayerCount();
         string text = joined
             ? $"➕ <b>{Html(player)}</b> подключился к серверу.\n👥 Сейчас онлайн: {online}"
             : $"➖ <b>{Html(player)}</b> покинул сервер.\n👥 Сейчас онлайн: {Math.Max(0, online)}";
         // Информация о входе/выходе игроков — только администраторам, не обычным получателям.
-        await SendToAdminsOnlyAsync(_telegram.BotToken, text).ConfigureAwait(false);
+        await SendToAdminsOnlyAsync(_telegram.BotToken, text, serverId: serverId).ConfigureAwait(false);
     }
 
     private async Task NotifyBackupAsync(BackupInfo info)
@@ -197,12 +204,12 @@ public sealed partial class TelegramBotService
         await SendToRecipientsAsync(_telegram.BotToken, sb.ToString()).ConfigureAwait(false);
     }
 
-    private Task SendToAdminsOnlyAsync(string token, string text, object[][]? keyboard = null)
+    private Task SendToAdminsOnlyAsync(string token, string text, object[][]? keyboard = null, string? serverId = null)
     {
-        return SendToIdsAsync(token, GetAdminIds(), text, keyboard);
+        return SendToIdsAsync(token, FilterRecipientsForServer(GetAdminIds(), serverId), text, keyboard);
     }
 
-    private Task SendToNonAdminRecipientsAsync(string token, string text)
+    private Task SendToNonAdminRecipientsAsync(string token, string text, string? serverId = null)
     {
         // Во время технического обслуживания обычные пользователи не получают уведомлений,
         // но beta-тестеры продолжают получать служебные сообщения (сервер запущен, остановлен и т.п.).
@@ -210,7 +217,7 @@ public sealed partial class TelegramBotService
         List<long> recipients = IsMaintenanceActive
             ? GetBetaIds()
             : GetNotificationRecipientIds(includeAdmins: false, includeRegular: true);
-        recipients = recipients.Where(id => !admins.Contains(id)).Distinct().ToList();
+        recipients = FilterRecipientsForServer(recipients.Where(id => !admins.Contains(id)), serverId);
         return SendToIdsAsync(token, recipients, text, null);
     }
 
@@ -241,13 +248,14 @@ public sealed partial class TelegramBotService
         return delivered;
     }
 
-    private async Task SendToRecipientsAsync(string token, string text, object[][]? keyboard = null)
+    private async Task SendToRecipientsAsync(string token, string text, object[][]? keyboard = null, string? serverId = null)
     {
         if (string.IsNullOrWhiteSpace(token)) return;
         // При техническом обслуживании — администраторы и beta-тестеры, без обычных пользователей.
         bool maintenance = IsMaintenanceActive;
         List<long> recipients = GetNotificationRecipientIds(includeAdmins: true, includeRegular: !maintenance);
         if (maintenance) recipients = recipients.Concat(GetBetaIds()).Distinct().ToList();
+        recipients = FilterRecipientsForServer(recipients, serverId);
         if (recipients.Count == 0) return;
         await _sendLock.WaitAsync().ConfigureAwait(false);
         try

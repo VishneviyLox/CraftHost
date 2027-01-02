@@ -1,6 +1,7 @@
 <UserControl x:Class="CraftHost.Views.PlayersView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:iconPacks="clr-namespace:MahApps.Metro.IconPacks;assembly=MahApps.Metro.IconPacks.Material">
     <UserControl.Resources>
         <!-- Слот инвентаря в стиле Minecraft: вдавленная серая ячейка 48×48 с пиксельной иконкой и счётчиком. -->
         <Style x:Key="InventorySlotButton" TargetType="Button">
@@ -44,7 +45,8 @@
                     AllowDrop="True"
                     DragOver="OnSlotDragOver"
                     Drop="OnSlotDrop">
-                <Grid Width="44" Height="44">
+                <Grid Width="44" Height="44" RenderTransformOrigin="0.5,0.5">
+                    <Grid.RenderTransform><ScaleTransform x:Name="SlotScale"/></Grid.RenderTransform>
                     <Image Source="{Binding Icon}" Width="34" Height="34" Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="NearestNeighbor"
                            Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}"/>
@@ -68,6 +70,65 @@
                 </Grid>
             </Button>
         </DataTemplate>
+        <!-- Кнопка строки в плавающей карточке быстрых действий (ПКМ). -->
+        <Style x:Key="PopupActionButton" TargetType="Button">
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="10,8">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1D3145"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Компактная плашка количества 1/16/32/64 в меню ПКМ. -->
+        <Style x:Key="PopupChipButton" TargetType="Button" BasedOn="{StaticResource SecondaryButton}">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+        <!-- Вкладка-капсула в окне подробной статистики. -->
+        <Style x:Key="DetailTabRadio" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="#C9D4DF"/>
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Bd" Background="#101D2B" CornerRadius="9" Padding="13,8" BorderBrush="#1E3245" BorderThickness="1">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#3B5B7C"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </UserControl.Resources>
 
     <Grid Margin="28,24,28,26">
@@ -81,7 +142,7 @@
         <Grid Grid.Row="0" Margin="0,0,0,14">
             <StackPanel>
                 <TextBlock Text="Игроки" Style="{StaticResource PageTitle}"/>
-                <TextBlock Text="Игроки сервера. Нажмите на игрока, чтобы управлять им." Style="{StaticResource PageSubtitle}"/>
+                <TextBlock Text="Игроки сервера" Style="{StaticResource PageSubtitle}"/>
             </StackPanel>
             <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Right" VerticalAlignment="Center" Command="{Binding RefreshCommand}">
                 <StackPanel Orientation="Horizontal">
@@ -309,7 +370,79 @@
                                 </Grid>
                             </Border>
 
-                            <TextBlock Text="Управление игроком" Style="{StaticResource SectionTitle}" Margin="0,20,0,4"/>
+                            <!-- Статистика игрока из файлов мира (stats/<uuid>.json) -->
+                            <Border x:Name="PlayerStatsCard" Style="{StaticResource InnerCard}" Padding="16,14" Margin="0,14,0,0">
+                                <StackPanel>
+                                    <Grid>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <iconPacks:PackIconMaterial Kind="ChartBar" Width="19" Height="19" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <TextBlock Text="Статистика игрока" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                        <Button Content="Подробно…" Command="{Binding OpenPlayerStatsDetailCommand}" Style="{StaticResource SecondaryButton}" Height="30" Padding="12,0" FontSize="11.5" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="Открыть полную таблицу статистики игрока (клик вне окна или Esc — закрыть)"/>
+                                    </Grid>
+
+                                    <StackPanel Visibility="{Binding HasPlayerStats, Converter={StaticResource BoolToVis}}" Margin="0,8,0,0">
+                                        <ItemsControl ItemsSource="{Binding PlayerStats.Tiles}" Margin="-4,0,-4,0">
+                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="4"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#0F1B28" CornerRadius="10" Padding="10,9" Margin="4" ToolTip="{Binding ToolTip}" BorderBrush="#192C3E" BorderThickness="1">
+                                                        <StackPanel>
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <iconPacks:PackIconMaterial Kind="{Binding Icon}" Width="15" Height="15" Foreground="{Binding IconColor}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                                                <TextBlock Text="{Binding Label}" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Value}" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" Margin="0,6,0,2" TextTrimming="CharacterEllipsis"/>
+                                                            <TextBlock Text="{Binding Detail}" FontSize="10" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}"/>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Text="{Binding PlayerStats.ExtraLineText}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="2,4,0,0" TextWrapping="Wrap"/>
+
+                                        <StackPanel Visibility="{Binding PlayerStats.HasTopKills, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Кого убивал — топ существ" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="2,12,0,7"/>
+                                            <ItemsControl ItemsSource="{Binding PlayerStats.TopKills}" Margin="0,0,-6,0">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="#132334" CornerRadius="8" Padding="10,5" Margin="0,0,6,6" ToolTip="{Binding ToolTip}" BorderBrush="#1E354D" BorderThickness="1">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding Name}" FontSize="11.5" Foreground="{StaticResource TextBrush}" MaxWidth="170" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding CountText}" FontSize="11.5" FontWeight="Bold" Foreground="#4ADE80" Margin="8,0,0,0"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+
+                                        <StackPanel Visibility="{Binding PlayerStats.HasTopMined, Converter={StaticResource BoolToVis}}">
+                                            <TextBlock Text="Что чаще ломал" FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" Margin="2,8,0,7"/>
+                                            <ItemsControl ItemsSource="{Binding PlayerStats.TopMined}" Margin="0,0,-6,0">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate>
+                                                        <Border Background="#132334" CornerRadius="8" Padding="10,5" Margin="0,0,6,6" ToolTip="{Binding ToolTip}" BorderBrush="#1E354D" BorderThickness="1">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <TextBlock Text="{Binding Name}" FontSize="11.5" Foreground="{StaticResource TextBrush}" MaxWidth="180" TextTrimming="CharacterEllipsis"/>
+                                                                <TextBlock Text="{Binding CountText}" FontSize="11.5" FontWeight="Bold" Foreground="#38BDF8" Margin="8,0,0,0"/>
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+
+                                    <TextBlock Text="Файл статистики для этого игрока ещё не создан. После игры и сохранения мира здесь появятся дни в игре, киллы, пройденное расстояние и постройки."
+                                               Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,10,0,0"
+                                               Visibility="{Binding ShowPlayerStatsEmpty, Converter={StaticResource BoolToVis}}"/>
+                                </StackPanel>
+                            </Border>
+
+                            <TextBlock Text="Управление игроком" Style="{StaticResource SectionTitle}" Margin="0,16,0,4"/>
                             <TextBlock Text="Команды выполняются на запущенном сервере. Инвентарь доступен, когда игрок не в сети." Style="{StaticResource HintText}" Margin="0,0,0,12"/>
 
                             <WrapPanel>
@@ -355,8 +488,8 @@
             </Border>
 
             <!-- Оверлей инвентаря в стиле окна Minecraft -->
-            <Grid x:Name="InventoryOverlay" Grid.Column="0" Grid.ColumnSpan="3" Background="#D2050A0F" Panel.ZIndex="20" Opacity="0" Visibility="{Binding IsInventoryOpen, Converter={StaticResource BoolToVis}}">
-                <Border Width="1120" MaxHeight="820" Style="{StaticResource Card}" Padding="24,18,24,18" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <Grid x:Name="InventoryOverlay" Grid.Column="0" Grid.ColumnSpan="3" Background="#D6050A0F" Panel.ZIndex="20" Opacity="1" Visibility="{Binding IsInventoryOpen, Converter={StaticResource BoolToVis}}">
+                <Border Width="1150" MaxHeight="850" Style="{StaticResource Card}" Padding="24,20" HorizontalAlignment="Center" VerticalAlignment="Center">
                     <Border.RenderTransform>
                         <TranslateTransform x:Name="InventoryTransform" Y="26"/>
                     </Border.RenderTransform>
@@ -366,6 +499,7 @@
                     <Grid>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
@@ -374,218 +508,199 @@
                         <Grid Grid.Row="0" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="{Binding InventoryTitle}" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}"/>
-                                <TextBlock Text="Нажмите на слот, чтобы изменить предмет; перетаскивайте предметы мышью." Style="{StaticResource HintText}" Margin="0,4,0,0"/>
                             </StackPanel>
-                            <Button Style="{StaticResource IconButton}" Command="{Binding CloseInventoryCommand}" HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="Закрыть">
+                            <Button Style="{StaticResource IconButton}" Command="{Binding CloseInventoryCommand}" HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="Закрыть без сохранения">
                                 <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="12"/>
                             </Button>
                         </Grid>
 
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
-                            <StackPanel>
-                                <!-- Характеристики -->
-                                <Border Style="{StaticResource InnerCard}" Padding="14,10" Margin="0,0,0,14">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="*"/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0" Margin="0,0,10,0">
-                                            <TextBlock Text="Уровень опыта" Style="{StaticResource LabelText}" FontSize="11.5"/>
-                                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding InventoryXpText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,6"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" Margin="0,0,10,0">
-                                            <TextBlock Text="Здоровье (1–1024)" Style="{StaticResource LabelText}" FontSize="11.5"/>
-                                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding InventoryHealthText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,6"/>
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="2">
-                                            <TextBlock Text="Голод (0–20)" Style="{StaticResource LabelText}" FontSize="11.5"/>
-                                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding InventoryFoodText, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" Padding="10,6"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
+                        <!-- Компактная полоса характеристик (без громоздких блоков) -->
+                        <Border Grid.Row="1" Style="{StaticResource InnerCard}" Padding="14,10" Margin="0,0,0,14">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,22,0">
+                                    <TextBlock Text="Опыт" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding InventoryXpText, UpdateSourceTrigger=PropertyChanged}" Width="76" MinHeight="32" Padding="8,4" FontSize="12"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,22,0" Grid.Column="1">
+                                    <TextBlock Text="Здоровье" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding InventoryHealthText, UpdateSourceTrigger=PropertyChanged}" Width="76" MinHeight="32" Padding="8,4" FontSize="12"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Grid.Column="2">
+                                    <TextBlock Text="Голод" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding InventoryFoodText, UpdateSourceTrigger=PropertyChanged}" Width="64" MinHeight="32" Padding="8,4" FontSize="12"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
 
-                                <!-- Окно инвентаря + редактор слота -->
+                        <!-- Сетка Minecraft + чистая панель добавления -->
+                        <Grid Grid.Row="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="18"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Классическая серая панель инвентаря как в игре -->
+                            <Border Grid.Column="0" Background="#C6C6C6" BorderBrush="#2B2B2B" BorderThickness="3" CornerRadius="6" Padding="14,12" VerticalAlignment="Center">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="16"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="112"/>
+                                        <ColumnDefinition Width="14"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
 
-                                    <!-- Minecraft-панель -->
-                                    <Border Grid.Column="0" Background="#C6C6C6" BorderBrush="#FFFFFF" BorderThickness="2,2,2,2" CornerRadius="3" Padding="16,14,14,14" VerticalAlignment="Top">
-                                        <Border.Effect>
-                                            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.5" Color="#000000"/>
-                                        </Border.Effect>
+                                    <!-- Броня и левая рука (без перекрытия ячеек) -->
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Top">
+                                        <ItemsControl ItemsSource="{Binding ArmorSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}">
+                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Vertical"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        </ItemsControl>
+                                        <ItemsControl ItemsSource="{Binding OffhandSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}" Margin="0,6,0,0"/>
+                                    </StackPanel>
+
+                                    <!-- Превью персонажа -->
+                                    <Border Grid.Column="2" Background="#191919" CornerRadius="3" BorderBrush="#4A4A4A" BorderThickness="2" MinHeight="264" VerticalAlignment="Stretch">
                                         <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="Auto"/>
-                                                <ColumnDefinition Width="12"/>
-                                                <ColumnDefinition Width="118"/>
-                                                <ColumnDefinition Width="12"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <Grid.RowDefinitions>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                                <RowDefinition Height="Auto"/>
-                                            </Grid.RowDefinitions>
-
-                                            <!-- Броня (шлем → ботинки) -->
-                                            <StackPanel Grid.Row="0" Grid.Column="0" Grid.RowSpan="2" Orientation="Vertical" VerticalAlignment="Top">
-                                                <ItemsControl ItemsSource="{Binding ArmorSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <StackPanel Orientation="Vertical"/>
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                </ItemsControl>
+                                            <Image Source="{Binding CharacterImage}" Stretch="Uniform" Height="185" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
+                                                   Visibility="{Binding HasCharacterImage, Converter={StaticResource BoolToVis}}"/>
+                                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding HasCharacterImage, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                <Border Width="70" Height="70" CornerRadius="8" Background="#262626" HorizontalAlignment="Center">
+                                                    <TextBlock Text="&#xE77B;" FontFamily="{StaticResource IconFont}" FontSize="34" Foreground="#8B8B8B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
                                             </StackPanel>
-
-                                            <!-- Область персонажа -->
-                                            <Border Grid.Row="0" Grid.Column="2" Grid.RowSpan="2" Background="#1B1B1B" CornerRadius="3" BorderBrush="#373737" BorderThickness="2" VerticalAlignment="Stretch" MinHeight="204">
-                                                <Grid>
-                                                    <Image Source="{Binding CharacterImage}" Stretch="Uniform" Height="160" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality"
-                                                           Visibility="{Binding HasCharacterImage, Converter={StaticResource BoolToVis}}"/>
-                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding HasCharacterImage, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
-                                                        <Border Width="78" Height="78" CornerRadius="6" Background="#2C2C2C" HorizontalAlignment="Center">
-                                                            <TextBlock Text="&#xE77B;" FontFamily="{StaticResource IconFont}" FontSize="38" Foreground="#8B8B8B" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                        </Border>
-                                                    </StackPanel>
-                                                    <TextBlock Text="{Binding SelectedName}" FontSize="11.5" FontWeight="SemiBold" Foreground="#D0D0D0" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="4,0,4,8" TextTrimming="CharacterEllipsis"/>
-                                                </Grid>
-                                            </Border>
-
-                                            <!-- Основной инвентарь 3×9 (слоты 9–35) -->
-                                            <ItemsControl Grid.Row="0" Grid.Column="4" ItemsSource="{Binding MainSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <UniformGrid Columns="9" Rows="3"/>
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                            </ItemsControl>
-
-                                            <!-- Левая рука под бронёй -->
-                                            <ItemsControl Grid.Row="1" Grid.Column="0" ItemsSource="{Binding OffhandSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}" VerticalAlignment="Bottom" Margin="0,10,0,0"/>
-
-                                            <!-- Хотбар (слоты 0–8) -->
-                                            <ItemsControl Grid.Row="1" Grid.Column="4" ItemsSource="{Binding HotbarSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}" VerticalAlignment="Bottom" Margin="0,10,0,0">
-                                                <ItemsControl.ItemsPanel>
-                                                    <ItemsPanelTemplate>
-                                                        <UniformGrid Columns="9" Rows="1"/>
-                                                    </ItemsPanelTemplate>
-                                                </ItemsControl.ItemsPanel>
-                                            </ItemsControl>
+                                            <TextBlock Text="{Binding SelectedName}" FontSize="11" FontWeight="SemiBold" Foreground="#CFCFCF" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="4,0,4,9" TextTrimming="CharacterEllipsis"/>
                                         </Grid>
                                     </Border>
 
-                                    <!-- Редактор выбранного слота -->
-                                    <Border Grid.Column="2" Style="{StaticResource InnerCard}" Padding="16,14" VerticalAlignment="Top">
-                                        <StackPanel>
-                                            <TextBlock Text="{Binding EditorTitle}" Style="{StaticResource CardTitle}" TextWrapping="Wrap"/>
-
-                                            <!-- Поиск предмета по каталогу сборки (иконки + русские названия из lang-файлов) -->
-                                            <TextBlock Text="Поиск предмета в сборке" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,12,0,4"/>
-                                            <Grid>
-                                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ItemSearchText, UpdateSourceTrigger=PropertyChanged}" FontSize="12" MinHeight="36" Padding="10,7"/>
-                                                <TextBlock Text="Название или ID: алмаз, diamond, create:wrench…" Foreground="{StaticResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"
-                                                           Visibility="{Binding ItemSearchText, Converter={StaticResource NullToVis}, ConverterParameter=Invert}"/>
-                                            </Grid>
-                                            <ListBox ItemsSource="{Binding ItemPickerResults}" SelectedItem="{Binding SelectedPickerItem, Mode=TwoWay}" Height="196" Margin="0,6,0,0"
-                                                     Background="#0E1822" BorderBrush="#1C2B3A" BorderThickness="1" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{x:Null}">
-                                                <ListBox.ItemContainerStyle>
-                                                    <Style TargetType="ListBoxItem">
-                                                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                                        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-                                                        <Setter Property="Padding" Value="6,4"/>
-                                                        <Setter Property="Margin" Value="2,2,2,0"/>
-                                                        <Setter Property="Template">
-                                                            <Setter.Value>
-                                                                <ControlTemplate TargetType="ListBoxItem">
-                                                                    <Border x:Name="Bd" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
-                                                                        <ContentPresenter/>
-                                                                    </Border>
-                                                                    <ControlTemplate.Triggers>
-                                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                                            <Setter TargetName="Bd" Property="Background" Value="#152433"/>
-                                                                        </Trigger>
-                                                                        <Trigger Property="IsSelected" Value="True">
-                                                                            <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
-                                                                        </Trigger>
-                                                                    </ControlTemplate.Triggers>
-                                                                </ControlTemplate>
-                                                            </Setter.Value>
-                                                        </Setter>
-                                                    </Style>
-                                                </ListBox.ItemContainerStyle>
-                                                <ListBox.ItemTemplate>
-                                                    <DataTemplate>
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="26"/>
-                                                                <ColumnDefinition Width="*"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <Grid Grid.Column="0" Width="24" Height="24" VerticalAlignment="Center">
-                                                                <Image Source="{Binding Icon}" Width="24" Height="24" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"
-                                                                       Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}"/>
-                                                                <Border Background="#1C3145" CornerRadius="5" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
-                                                                    <TextBlock Text="{Binding IconLetter}" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                </Border>
-                                                            </Grid>
-                                                            <StackPanel Grid.Column="1" Margin="6,0,0,0" VerticalAlignment="Center">
-                                                                <TextBlock Text="{Binding Name}" FontSize="12" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
-                                                                <TextBlock Text="{Binding Id}" FontFamily="{StaticResource MonoFont}" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis"/>
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </DataTemplate>
-                                                </ListBox.ItemTemplate>
-                                            </ListBox>
-                                            <TextBlock Text="{Binding ItemPickerHint}" Style="{StaticResource HintText}" FontSize="10.5" TextWrapping="Wrap" Margin="0,5,0,0"/>
-
-                                            <TextBlock Text="ID предмета (можно ввести вручную)" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,12,0,4"/>
-                                            <Grid>
-                                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding EditItemId, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12" MinHeight="36" Padding="10,7"/>
-                                                <TextBlock Text="minecraft:diamond" Foreground="{StaticResource TextMutedBrush}" FontFamily="{StaticResource MonoFont}" FontSize="12" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"
-                                                           Visibility="{Binding EditItemId, Converter={StaticResource NullToVis}, ConverterParameter=Invert}"/>
-                                            </Grid>
-                                            <TextBlock Text="Количество (1–64)" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,10,0,4"/>
-                                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding EditItemCount, UpdateSourceTrigger=PropertyChanged}" FontSize="12" MinHeight="36" Padding="10,7" Width="110" HorizontalAlignment="Left"/>
-
-                                            <Button Style="{StaticResource PrimaryButton}" Content="Применить в слот" Command="{Binding ApplySlotCommand}" Margin="0,14,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                                            <Button Style="{StaticResource SecondaryButton}" Content="Очистить слот" Command="{Binding ClearSlotCommand}" Margin="0,8,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-                                            <Button Style="{StaticResource SecondaryButton}" Content="Добавить в свободный слот" Command="{Binding AddToFreeSlotCommand}" Margin="0,8,0,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-
-                                            <TextBlock Text="{Binding InventoryStatusText}" Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,12,0,0"/>
-                                            <TextBlock Text="Перед сохранением создаётся копия playerdata." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-
-                                            <!-- Нестандартные слоты (если встретятся в playerdata) -->
-                                            <StackPanel Visibility="{Binding HasExtraSlots, Converter={StaticResource BoolToVis}}" Margin="0,10,0,0">
-                                                <TextBlock Text="Другие слоты" Style="{StaticResource LabelText}" FontSize="11.5" Margin="0,0,0,4"/>
-                                                <ItemsControl ItemsSource="{Binding ExtraSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}">
-                                                    <ItemsControl.ItemsPanel>
-                                                        <ItemsPanelTemplate>
-                                                            <WrapPanel/>
-                                                        </ItemsPanelTemplate>
-                                                    </ItemsControl.ItemsPanel>
-                                                </ItemsControl>
-                                            </StackPanel>
-                                        </StackPanel>
-                                    </Border>
+                                    <!-- 3×9 основное поле и хотбар под ним -->
+                                    <StackPanel Grid.Column="4" VerticalAlignment="Top">
+                                        <ItemsControl ItemsSource="{Binding MainSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}">
+                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="9" Rows="3"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        </ItemsControl>
+                                        <ItemsControl ItemsSource="{Binding HotbarSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}" Margin="0,16,0,0">
+                                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="9" Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                        </ItemsControl>
+                                    </StackPanel>
                                 </Grid>
-                            </StackPanel>
-                        </ScrollViewer>
+                            </Border>
+
+                            <!-- Правая панель: поиск с карточками предметов и лаконичные действия -->
+                            <Border x:Name="EditorPanel" Grid.Column="2" Style="{StaticResource InnerCard}" Padding="18,16" VerticalAlignment="Stretch">
+                                <Grid>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="*"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <!-- Верх: заголовок и строка поиска (всегда сверху) -->
+                                    <StackPanel Grid.Row="0">
+                                        <TextBlock Text="{Binding EditorTitle}" FontSize="14.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
+                                        <Grid Margin="0,11,0,0">
+                                            <iconPacks:PackIconMaterial Kind="Magnify" Width="17" Height="17" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0" IsHitTestVisible="False"/>
+                                            <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ItemSearchText, UpdateSourceTrigger=PropertyChanged}" FontSize="12.5" MinHeight="38" Padding="35,7,10,7"/>
+                                            <TextBlock Text="Название или ID: алмаз, меч, create:…" Foreground="{StaticResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="36,0,0,0" IsHitTestVisible="False"
+                                                       Visibility="{Binding ItemSearchText, Converter={StaticResource NullToVis}, ConverterParameter=Invert}"/>
+                                        </Grid>
+                                    </StackPanel>
+
+                                    <!-- Середина: сетка найденных предметов растягивается и прокручивается внутри себя -->
+                                    <ListBox Grid.Row="1" ItemsSource="{Binding ItemPickerResults}" SelectedItem="{Binding SelectedPickerItem, Mode=TwoWay}" Margin="0,10,0,0"
+                                             PreviewMouseLeftButtonDown="OnPickerPreviewMouseDown"
+                                             PreviewMouseMove="OnPickerPreviewMouseMove"
+                                             PreviewMouseLeftButtonUp="OnPickerPreviewMouseUp"
+                                             Background="#0E1822" BorderBrush="#1C2B3A" BorderThickness="1" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{x:Null}">
+                                        <ListBox.ItemsPanel>
+                                            <ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate>
+                                        </ListBox.ItemsPanel>
+                                        <ListBox.ItemContainerStyle>
+                                            <Style TargetType="ListBoxItem">
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                                <Setter Property="Padding" Value="0"/>
+                                                <Setter Property="Margin" Value="2,2"/>
+                                                <Setter Property="Template">
+                                                    <Setter.Value>
+                                                        <ControlTemplate TargetType="ListBoxItem">
+                                                            <Border x:Name="Bd" Background="Transparent" CornerRadius="8" Padding="7,7" BorderBrush="Transparent" BorderThickness="1">
+                                                                <ContentPresenter/>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="Bd" Property="Background" Value="#152433"/>
+                                                                </Trigger>
+                                                                <Trigger Property="IsSelected" Value="True">
+                                                                    <Setter TargetName="Bd" Property="Background" Value="{StaticResource AccentSoftBrush}"/>
+                                                                    <Setter TargetName="Bd" Property="BorderBrush" Value="{StaticResource AccentBrush}"/>
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </Setter.Value>
+                                                </Setter>
+                                            </Style>
+                                        </ListBox.ItemContainerStyle>
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <Grid ToolTip="{Binding Id}" Cursor="Hand">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="34"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                                    <Grid Grid.Column="0" Width="32" Height="32" VerticalAlignment="Center">
+                                                        <Image Source="{Binding Icon}" Width="30" Height="30" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                               Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}"/>
+                                                        <Border Background="#1C3145" CornerRadius="6" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                            <TextBlock Text="{Binding IconLetter}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="11.5" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap" MaxHeight="34" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="7,0,0,0"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+
+                                    <!-- Низ: ID/количество и кнопки всегда видны без прокрутки -->
+                                    <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                                        <TextBlock Text="{Binding ItemPickerHint}" Style="{StaticResource HintText}" FontSize="10.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,0,7"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="84"/></Grid.ColumnDefinitions>
+                                            <StackPanel Margin="0,0,10,0">
+                                                <TextBlock Text="ID предмета (можно вручную)" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding EditItemId, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="11.5" MinHeight="34" Padding="9,6"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="Количество" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4"/>
+                                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding EditItemCount, UpdateSourceTrigger=PropertyChanged}" FontSize="12" MinHeight="34" Padding="9,6" HorizontalContentAlignment="Center"/>
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <UniformGrid Columns="3" Margin="0,11,0,0">
+                                            <Button Content="Применить" Command="{Binding ApplySlotCommand}" Style="{StaticResource PrimaryButton}" Height="37" FontSize="12" Margin="0,0,4,0" ToolTip="Поместить предмет в выбранный слот"/>
+                                            <Button Content="В свободный" Command="{Binding AddToFreeSlotCommand}" Style="{StaticResource SecondaryButton}" Height="37" FontSize="12" Margin="4,0" ToolTip="Добавить предмет в первый свободный слот хотбара или инвентаря"/>
+                                            <Button Content="Очистить" Command="{Binding ClearSlotCommand}" Style="{StaticResource GhostButton}" Height="37" FontSize="12" Margin="4,0,0,0" Foreground="{StaticResource TextSecondaryBrush}" ToolTip="Очистить выбранный слот"/>
+                                        </UniformGrid>
+
+                                        <TextBlock Text="{Binding InventoryStatusText}" Style="{StaticResource HintText}" FontSize="11" TextWrapping="Wrap" Margin="2,9,2,0" MaxHeight="34" TextTrimming="CharacterEllipsis"/>
+
+                                        <StackPanel Visibility="{Binding HasExtraSlots, Converter={StaticResource BoolToVis}}" Margin="0,6,0,0">
+                                            <ItemsControl ItemsSource="{Binding ExtraSlots}" ItemTemplate="{StaticResource InventorySlotTemplate}">
+                                                <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
 
                         <!-- Нижняя панель -->
-                        <Grid Grid.Row="2" Margin="0,14,0,0">
-                            <TextBlock Text="0–8 хотбар · 9–35 инвентарь · 100–103 броня · -106 левая рука" Style="{StaticResource HintText}" VerticalAlignment="Center"/>
+                        <Grid Grid.Row="3" Margin="0,14,0,0">
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Style="{StaticResource SecondaryButton}" Content="Закрыть без сохранения" Command="{Binding CloseInventoryCommand}" Margin="0,0,8,0"/>
-                                <Button Style="{StaticResource PrimaryButton}" Command="{Binding SaveInventoryCommand}">
+                                <Button Style="{StaticResource SecondaryButton}" Content="Закрыть" Command="{Binding CloseInventoryCommand}" Margin="0,0,10,0" Height="38"/>
+                                <Button Style="{StaticResource PrimaryButton}" Command="{Binding SaveInventoryCommand}" Height="38">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="&#xE74E;" FontFamily="{StaticResource IconFont}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBlock Text="Сохранить инвентарь"/>
+                                        <iconPacks:PackIconMaterial Kind="ContentSaveOutline" Width="17" Height="17" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock Text="Сохранить инвентарь" VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </Button>
                             </StackPanel>
@@ -619,8 +734,174 @@
                             <TextBlock Text="{Binding DisplayName}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap"/>
                             <TextBlock Text="{Binding Description}" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,5,0,0" MaxHeight="150" TextTrimming="CharacterEllipsis"
                                        Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}}"/>
-                            <TextBlock Text="ПКМ — быстрые действия" FontSize="10.5" Foreground="{StaticResource TextMutedBrush}" Margin="0,6,0,0"/>
                         </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Плавная плавающая карточка быстрых действий по ПКМ (замена системного ContextMenu) -->
+                <Border x:Name="SlotActionPopup" Width="286" HorizontalAlignment="Left" VerticalAlignment="Top" Panel.ZIndex="80"
+                        Background="#F4121E2C" BorderBrush="#2E4A63" BorderThickness="1" CornerRadius="14" Padding="12,11"
+                        Opacity="0" Visibility="Collapsed" Margin="0,0,0,0" RenderTransformOrigin="0,0">
+                    <Border.RenderTransform>
+                        <TransformGroup>
+                            <ScaleTransform x:Name="ActionPopupScale" ScaleX="0.94" ScaleY="0.94"/>
+                            <TranslateTransform x:Name="ActionPopupTransform" Y="10"/>
+                        </TransformGroup>
+                    </Border.RenderTransform>
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="26" ShadowDepth="8" Opacity="0.6" Color="#000000"/>
+                    </Border.Effect>
+                    <StackPanel>
+                        <Grid Margin="2,2,2,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0" Width="38" Height="38" VerticalAlignment="Center">
+                                <Image Source="{Binding Icon}" Width="36" Height="36" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                       Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}"/>
+                                <Border Background="#1C3145" CornerRadius="8" Visibility="{Binding ShowLetter, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="{Binding IconLetter}" FontSize="16" FontWeight="Bold" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Border>
+                            </Grid>
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,0,0">
+                                <TextBlock Text="{Binding DisplayName}" FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextWrapping="Wrap" MaxHeight="36" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding ItemId}" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Height="1" Background="#223547" Margin="0,10,0,9"/>
+                        <TextBlock Text="Стак (количество)" FontSize="10.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="6,0,0,5"/>
+                        <UniformGrid Columns="4" Margin="0,0,0,8">
+                            <Button Content="1" Tag="1" Click="OnPopupQuickCount" Style="{StaticResource PopupChipButton}" Margin="0,0,3,0" IsEnabled="{Binding HasItem}"/>
+                            <Button Content="16" Tag="16" Click="OnPopupQuickCount" Style="{StaticResource PopupChipButton}" Margin="3,0" IsEnabled="{Binding HasItem}"/>
+                            <Button Content="32" Tag="32" Click="OnPopupQuickCount" Style="{StaticResource PopupChipButton}" Margin="3,0" IsEnabled="{Binding HasItem}"/>
+                            <Button Content="64" Tag="64" Click="OnPopupQuickCount" Style="{StaticResource PopupChipButton}" Margin="3,0,0,0" IsEnabled="{Binding HasItem}"/>
+                        </UniformGrid>
+
+                        <Button Style="{StaticResource PopupActionButton}" Click="OnPopupEditItem">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconMaterial Kind="PencilOutline" Width="16" Height="16" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Изменить в панели справа" FontSize="12.5" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource PopupActionButton}" Click="OnPopupDuplicate" IsEnabled="{Binding HasItem}">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconMaterial Kind="ContentDuplicate" Width="16" Height="16" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Повторить в свободном слоте" FontSize="12.5" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource PopupActionButton}" Click="OnPopupCopyId" IsEnabled="{Binding HasItem}">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconMaterial Kind="ContentCopy" Width="16" Height="16" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Скопировать ID" FontSize="12.5" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource PopupActionButton}" Click="OnPopupClearSlot" IsEnabled="{Binding HasItem}" Margin="0,3,0,0">
+                            <StackPanel Orientation="Horizontal">
+                                <iconPacks:PackIconMaterial Kind="DeleteOutline" Width="16" Height="16" Foreground="{StaticResource DangerBrush}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Убрать из слота" FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource DangerBrush}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <!-- Полное окно подробной статистики игрока (оверлей в стиле инвентаря) -->
+            <Grid x:Name="StatsDetailOverlay" Grid.Column="0" Grid.ColumnSpan="3" Background="#E0050A0F" Panel.ZIndex="110" Visibility="{Binding IsPlayerStatsDetailOpen, Converter={StaticResource BoolToVis}}" PreviewMouseLeftButtonDown="OnStatsDetailOverlayMouseDown">
+                <Border x:Name="StatsDetailDialogBorder" Width="1140" MaxHeight="840" Style="{StaticResource Card}" Padding="24,20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Border.RenderTransform>
+                        <TranslateTransform x:Name="StatsDetailTransform" Y="20"/>
+                    </Border.RenderTransform>
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="36" ShadowDepth="10" Opacity="0.6" Color="#000000"/>
+                    </Border.Effect>
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="*"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+
+                        <Grid Grid.Row="0" Margin="0,0,0,14">
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <iconPacks:PackIconMaterial Kind="ChartBar" Width="23" Height="23" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                    <TextBlock Text="{Binding PlayerStatsDetailTitle}" FontFamily="{StaticResource DisplayFont}" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <TextBlock Text="Полная расшифровка по сохранениям статистики сервера (за всё время)" Style="{StaticResource HintText}" Margin="33,4,0,0"/>
+                            </StackPanel>
+                            <Button Style="{StaticResource IconButton}" Command="{Binding ClosePlayerStatsDetailCommand}" HorizontalAlignment="Right" VerticalAlignment="Top" ToolTip="Закрыть (Esc)">
+                                <TextBlock Text="&#xE8BB;" FontFamily="{StaticResource IconFont}" FontSize="12"/>
+                            </Button>
+                        </Grid>
+
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
+                            <RadioButton GroupName="StatsDetailTabs" Style="{StaticResource DetailTabRadio}" IsChecked="True" Command="{Binding SelectStatsDetailTabCommand}" CommandParameter="kills" Content="Убийства"/>
+                            <RadioButton GroupName="StatsDetailTabs" Style="{StaticResource DetailTabRadio}" Command="{Binding SelectStatsDetailTabCommand}" CommandParameter="mined" Content="Сломано и добыто"/>
+                            <RadioButton GroupName="StatsDetailTabs" Style="{StaticResource DetailTabRadio}" Command="{Binding SelectStatsDetailTabCommand}" CommandParameter="used" Content="Поставлено и исп."/>
+                            <RadioButton GroupName="StatsDetailTabs" Style="{StaticResource DetailTabRadio}" Command="{Binding SelectStatsDetailTabCommand}" CommandParameter="items" Content="Крафт и предметы"/>
+                            <RadioButton GroupName="StatsDetailTabs" Style="{StaticResource DetailTabRadio}" Command="{Binding SelectStatsDetailTabCommand}" CommandParameter="custom" Content="Все счётчики"/>
+                        </StackPanel>
+
+                        <Grid Grid.Row="2" Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="380"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <Grid>
+                                <iconPacks:PackIconMaterial Kind="Magnify" Width="17" Height="17" Foreground="{StaticResource TextMutedBrush}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="11,0,0,0" IsHitTestVisible="False"/>
+                                <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding PlayerStatsDetailSearch, UpdateSourceTrigger=PropertyChanged}" FontSize="12.5" MinHeight="36" Padding="35,7,10,7" ToolTip="Поиск и фильтр по названию или ID"/>
+                                <TextBlock Text="Фильтр: алмаз, зомби, руда…" Foreground="{StaticResource TextMutedBrush}" FontSize="12" VerticalAlignment="Center" Margin="36,0,0,0" IsHitTestVisible="False"
+                                           Visibility="{Binding PlayerStatsDetailSearch, Converter={StaticResource NullToVis}, ConverterParameter=Invert}"/>
+                            </Grid>
+                            <TextBlock Grid.Column="1" Text="{Binding PlayerStatsDetailSummary}" FontSize="12" Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="16,0,0,0" TextWrapping="Wrap"/>
+                        </Grid>
+
+                        <ListBox Grid.Row="3" ItemsSource="{Binding PlayerStatsDetailRows}" Background="#0E1822" BorderBrush="#1C2B3A" BorderThickness="1" Padding="6" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" FocusVisualStyle="{x:Null}">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                    <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                                    <Setter Property="Padding" Value="0"/>
+                                    <Setter Property="Margin" Value="0,0,0,2"/>
+                                    <Setter Property="Template">
+                                        <Setter.Value>
+                                            <ControlTemplate TargetType="ListBoxItem">
+                                                <Border x:Name="Bd" Background="Transparent" CornerRadius="9" Padding="10,8">
+                                                    <ContentPresenter/>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="Bd" Property="Background" Value="#152433"/>
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Setter.Value>
+                                    </Setter>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="46"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="150"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0" Width="38" Height="38" VerticalAlignment="Center">
+                                            <Image Source="{Binding Icon}" Width="34" Height="34" Stretch="Uniform" RenderOptions.BitmapScalingMode="NearestNeighbor" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}}"/>
+                                            <Border Background="#16293B" CornerRadius="8" Visibility="{Binding HasIcon, Converter={StaticResource BoolToVis}, ConverterParameter=Invert}">
+                                                <iconPacks:PackIconMaterial Kind="{Binding FallbackIcon}" Width="20" Height="20" Foreground="{StaticResource TextSecondaryBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                        </Grid>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="4,0,12,0">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextBrush}" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="{Binding SubText}" FontSize="11" Foreground="{StaticResource TextMutedBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="2" Text="{Binding CountText}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding ExactText, StringFormat=Точно: {0}}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+
+                        <TextBlock Grid.Row="4" Text="{Binding StatsDetailFootnote}" Style="{StaticResource HintText}" FontSize="11" Margin="2,8,0,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                     </Grid>
                 </Border>
             </Grid>

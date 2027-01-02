@@ -73,7 +73,8 @@ public sealed class FirewallService
     public async Task<bool> EnsureRuleAsync(int port, string? javaPath, int? voicePort = null, CancellationToken cancellationToken = default)
     {
         port = Math.Clamp(port, 1, 65535);
-        bool needPort = !RuleExists(PortRuleName);
+        string portRuleName = $"{PortRuleName} TCP {port}";
+        bool needPort = !RuleExists(portRuleName);
         bool needVoice = voicePort is >= 1 and <= 65535 && !RuleExists(VoiceRuleName);
         bool needJava = !string.IsNullOrWhiteSpace(javaPath) && File.Exists(javaPath) && !RuleExists(JavaRuleName);
         if (!needPort && !needVoice && !needJava) return true;
@@ -83,7 +84,7 @@ public sealed class FirewallService
         sb.AppendLine("$ErrorActionPreference = 'Stop'");
         if (needPort)
         {
-            sb.AppendLine($"New-NetFirewallRule -DisplayName '{PortRuleName}' -Description 'CraftHost: inbound Minecraft server port (TCP)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort {port} -Profile Any | Out-Null");
+            sb.AppendLine($"New-NetFirewallRule -DisplayName '{portRuleName}' -Description 'CraftHost: inbound Minecraft server port (TCP)' -Direction Inbound -Action Allow -Protocol TCP -LocalPort {port} -Profile Any | Out-Null");
         }
         if (needVoice)
         {
@@ -124,7 +125,7 @@ public sealed class FirewallService
                     throw new InvalidOperationException($"Не удалось добавить правила брандмауэра (код {process.ExitCode}). Запустите scripts\\allow-firewall.ps1 от имени администратора.");
             }
 
-            return RuleExists(PortRuleName) && (voicePort == null || RuleExists(VoiceRuleName));
+            return RuleExists(portRuleName) && (voicePort == null || RuleExists(VoiceRuleName));
         }
         finally
         {

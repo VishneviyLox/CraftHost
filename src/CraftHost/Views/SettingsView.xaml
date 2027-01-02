@@ -49,7 +49,6 @@
                                 <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ServerDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0"/>
                                 <Button Grid.Column="1" Style="{StaticResource SecondaryButton}" Content="Обзор…" Command="{Binding BrowseFolderCommand}"/>
                             </Grid>
-                            <TextBlock Text="Папка сервера: мир, server.properties, ядро и резервные копии." Style="{StaticResource HintText}" Margin="0,7,0,14"/>
 
                             <TextBlock Text="Название сервера в CraftHost" Style="{StaticResource LabelText}"/>
                             <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ServerDisplayName, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,0,14"/>
@@ -158,6 +157,28 @@
                             <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding ProgramArguments, UpdateSourceTrigger=PropertyChanged}" FontFamily="{StaticResource MonoFont}" FontSize="12"/>
                         </StackPanel>
                     </Border>
+                    <!-- Сеть и подключение друзей: компактная карточка в левой колонке вместо пустого места -->
+                    <Border x:Name="NetworkCard" Style="{StaticResource Card}" Margin="0,14,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Сеть и подключение друзей" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                            <UniformGrid Columns="3">
+                                <CheckBox Style="{StaticResource ModernCheckBox}" IsChecked="{Binding UseRadmin}" Content="Radmin VPN" Margin="0,0,8,0" FontSize="12"/>
+                                <CheckBox Style="{StaticResource ModernCheckBox}" IsChecked="{Binding UseHamachi}" Content="Hamachi" Margin="4,0" FontSize="12"/>
+                                <CheckBox Style="{StaticResource ModernCheckBox}" IsChecked="{Binding UsePortForward}" Content="Проброс порта" Margin="8,0,0,0" FontSize="12"/>
+                            </UniformGrid>
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="Название сети VPN" Style="{StaticResource LabelText}"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NetworkName, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0" MinHeight="34"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="Пароль VPN" Style="{StaticResource LabelText}" ToolTip="Необязательно — нужен только для подключения к приватной VPN-сети"/>
+                                    <TextBox Style="{StaticResource ModernTextBox}" Text="{Binding NetworkPassword, UpdateSourceTrigger=PropertyChanged}" Margin="0,4,0,0" MinHeight="34"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
 
                 <!-- ================= Правая колонка ================= -->
@@ -167,7 +188,7 @@
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock Text="Параметры сервера" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                            <TextBlock Text="Применяются после перезапуска сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
+                            <TextBlock Text="После перезапуска" Style="{StaticResource HintText}" Margin="0,0,0,14"/>
 
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
@@ -303,21 +324,19 @@
                             <Grid Margin="0,0,0,11">
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Автоперезапуск при сбое" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="До 3 попыток подряд с интервалом 5 секунд." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
+                                    <TextBlock Text="3 попытки · интервал 5 сек" Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding AutoRestart}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
                             <Grid Margin="0,0,0,11">
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Бэкап перед запуском" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="Создавать резервную копию перед каждым стартом сервера." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BackupBeforeStart}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
                             <Grid Margin="0,0,0,12">
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Бэкап после остановки" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="Сохранять состояние мира после корректной остановки." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding BackupOnStop}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
@@ -342,14 +361,12 @@
                             <Grid Margin="0,0,0,11">
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Сворачивать в трей при закрытии" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="Сворачивать в трей при закрытии окна." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding MinimizeToTray}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
                             <Grid>
                                 <StackPanel Margin="0,0,60,0">
                                     <TextBlock Text="Запускать вместе с Windows" FontSize="13" Foreground="{StaticResource TextBrush}"/>
-                                    <TextBlock Text="Запускать CraftHost при входе в Windows." Style="{StaticResource HintText}" Margin="0,2,0,0"/>
                                 </StackPanel>
                                 <CheckBox Style="{StaticResource ToggleSwitch}" IsChecked="{Binding RunAtStartup}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                             </Grid>
@@ -360,7 +377,6 @@
                     <Border Style="{StaticResource Card}" Margin="0,14,0,0">
                         <StackPanel>
                             <TextBlock Text="Загрузка ядра" Style="{StaticResource SectionTitle}" Margin="0,0,0,4"/>
-                            <TextBlock Text="Загрузка ядра прямо в папку сервера." Style="{StaticResource HintText}" Margin="0,0,0,14"/>
 
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
@@ -392,7 +408,7 @@
                             </Button>
 
                             <Border Height="1" Background="{StaticResource BorderBrush}" Margin="0,16,0,13"/>
-                            <TextBlock Text="Forge, NeoForge и Quilt устанавливаются официальным установщиком; укажите run.bat или JAR." Style="{StaticResource HintText}" Margin="0,0,0,9"/>
+                            <TextBlock Text="NeoForge и Quilt ставятся официальным установщиком." Style="{StaticResource HintText}" Margin="0,0,0,9"/>
                             <WrapPanel>
                                 <Button Style="{StaticResource LinkButton}" Content="Forge ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://files.minecraftforge.net/net/minecraftforge/forge/" Margin="0,0,16,0"/>
                                 <Button Style="{StaticResource LinkButton}" Content="NeoForge ↗" Command="{Binding OpenManualDownloadCommand}" CommandParameter="https://neoforged.net/" Margin="0,0,16,0"/>
@@ -402,6 +418,17 @@
                     </Border>
                 </StackPanel>
             </Grid>
+
+            <Border Style="{StaticResource Card}" Margin="0,18,0,0" BorderBrush="{StaticResource DangerBrush}">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,20,0">
+                        <TextBlock Text="Удаление сервера" Style="{StaticResource SectionTitle}" Foreground="{StaticResource DangerBrush}"/>
+                        <TextBlock Text="Папка и мир на диске останутся. Для подтверждения потребуется слово УДАЛИТЬ." Style="{StaticResource HintText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="Удалить сервер…" Style="{StaticResource DangerButton}" Command="{Binding DeleteServerCommand}" VerticalAlignment="Center" MinWidth="170"/>
+                </Grid>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </UserControl>

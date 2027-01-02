@@ -16,6 +16,15 @@ public sealed record TimeUnitOption(string Label, int Seconds)
     public override string ToString() => Label;
 }
 
+public sealed class ServerAccessUserItem : ObservableObject
+{
+    private bool _isAllowed;
+    public long Id { get; init; }
+    public string DisplayName { get; init; } = "";
+    public string RoleText { get; init; } = "";
+    public bool IsAllowed { get => _isAllowed; set => SetProperty(ref _isAllowed, value); }
+}
+
 public sealed class SettingsViewModel : ObservableObject
 {
     private readonly MainViewModel _main;
@@ -26,6 +35,8 @@ public sealed class SettingsViewModel : ObservableObject
     private readonly IDialogService _dialogs;
     private readonly AutoStartService _autoStart;
     private readonly AppLog _appLog;
+    private readonly TelegramUserStore? _userStore;
+    public ObservableCollection<ServerAccessUserItem> TelegramAccessUsers { get; } = new();
 
     private bool _loading;
     private string _serverDirectory = "";
@@ -119,6 +130,14 @@ public sealed class SettingsViewModel : ObservableObject
 
     public int TotalRamMb { get; } = (int)Math.Min(int.MaxValue, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024 / 1024);
     public string TotalRamText => $"Всего ОЗУ на ПК: {TotalRamMb / 1024.0:0.#} ГБ";
+
+    private bool _netRadmin = true, _netHamachi, _netPortForward;
+    private string _networkName = "", _networkPassword = "";
+    public bool UseRadmin { get => _netRadmin; set => SetProperty(ref _netRadmin, value); }
+    public bool UseHamachi { get => _netHamachi; set => SetProperty(ref _netHamachi, value); }
+    public bool UsePortForward { get => _netPortForward; set => SetProperty(ref _netPortForward, value); }
+    public string NetworkName { get => _networkName; set => SetProperty(ref _networkName, value); }
+    public string NetworkPassword { get => _networkPassword; set => SetProperty(ref _networkPassword, value); }
 
     public string ServerDirectory
     {
@@ -334,6 +353,7 @@ public sealed class SettingsViewModel : ObservableObject
     public AsyncRelayCommand RefreshDownloadVersionsCommand { get; }
     public AsyncRelayCommand DownloadCoreCommand { get; }
     public RelayCommand<string> OpenManualDownloadCommand { get; }
+    public AsyncRelayCommand DeleteServerCommand { get; }
 
     public SettingsViewModel(
         MainViewModel main,
@@ -343,7 +363,8 @@ public sealed class SettingsViewModel : ObservableObject
         CoreDownloadService downloadService,
         IDialogService dialogs,
         AutoStartService autoStart,
-        AppLog appLog)
+        AppLog appLog,
+        TelegramUserStore? userStore = null)
     {
         _main = main;
         _settingsService = settingsService;
@@ -353,6 +374,8 @@ public sealed class SettingsViewModel : ObservableObject
         _dialogs = dialogs;
         _autoStart = autoStart;
         _appLog = appLog;
+        _userStore = userStore;
+        SelectAllTelegramUsersCommand = new RelayCommand(() => { foreach (var item in TelegramAccessUsers) item.IsAllowed = true; });
 
         BrowseFolderCommand = new RelayCommand(BrowseFolder);
         BrowseJarCommand = new RelayCommand(BrowseCoreFile);
@@ -365,8 +388,21 @@ public sealed class SettingsViewModel : ObservableObject
         RefreshDownloadVersionsCommand = new AsyncRelayCommand(() => LoadDownloadVersionsAsync(forceRefresh: true));
         DownloadCoreCommand = new AsyncRelayCommand(DownloadCoreAsync, () => !IsDownloading && !IsLoadingVersions && SelectedDownloadVersion != null && !string.IsNullOrWhiteSpace(ServerDirectory));
         OpenManualDownloadCommand = new RelayCommand<string>(url => { if (!string.IsNullOrWhiteSpace(url)) _dialogs.OpenUrl(url); });
+        DeleteServerCommand = new AsyncRelayCommand(DeleteCurrentServerAsync);
 
         LoadFromSettings();
+    }
+
+    private async Task DeleteCurrentServerAsync()
+    {
+        string? id = _settingsService.ActiveProfile?.Id
+            ?? _settingsService.Settings.Profiles.FirstOrDefault(p => string.Equals(p.Settings.ServerDirectory, ServerDirectory, StringComparison.OrdinalIgnoreCase))?.Id;
+        bool removed = await _main.Servers.DeleteServerWithConfirmationAsync(id);
+        if (removed)
+        {
+            LoadFromSettings();
+            _main.Navigate("servers");
+        }
     }
 
     public void LoadFromSettings()
@@ -388,6 +424,13 @@ public sealed class SettingsViewModel : ObservableObject
             LevelName = s.LevelName;
             ServerDisplayName = s.ServerDisplayName;
             Motd = s.Motd;
+            ServerProfile? netProfile = _settingsService.ActiveProfile;
+            List<string> modes = netProfile?.NetworkModes ?? new List<string> { "Radmin" };
+            UseRadmin = modes.Contains("Radmin");
+            UseHamachi = modes.Contains("Hamachi");
+            UsePortForward = modes.Contains("PortForward");
+            NetworkName = netProfile?.NetworkName ?? "";
+            NetworkPassword = netProfile?.NetworkPassword ?? "";
             AppPreferences prefs = _settingsService.Settings.Preferences;
             SelectedPrefixColor = ServerMessageColors.FirstOrDefault(c => c.Value.Equals(prefs.ServerMessagePrefixColor, StringComparison.OrdinalIgnoreCase)) ?? ServerMessageColors[0];
             SelectedTextColor = ServerMessageColors.FirstOrDefault(c => c.Value.Equals(prefs.ServerMessageTextColor, StringComparison.OrdinalIgnoreCase)) ?? ServerMessageColors[1];
@@ -429,7 +472,29 @@ public sealed class SettingsViewModel : ObservableObject
             _loading = false;
         }
         RefreshWorlds();
+        RefreshTelegramAccessUsers();
     }
+
+    private void RefreshTelegramAccessUsers()
+    {
+        TelegramAccessUsers.Clear();
+        if (_userStore == null) return;
+        ServerProfile? active = _settingsService.ActiveProfile;
+        HashSet<long> allowed = new(active?.AllowedTelegramUserIds ?? new List<long>());
+        bool all = active == null || active.AllowedTelegramUserIds.Count == 0;
+        foreach (TelegramUser user in _userStore.GetUsers().Where(u => u.Status is TelegramUserStatus.Approved or TelegramUserStatus.Admin).OrderBy(u => u.DisplayName))
+        {
+            TelegramAccessUsers.Add(new ServerAccessUserItem
+            {
+                Id = user.Id,
+                DisplayName = user.DisplayNameWithUsername,
+                RoleText = user.Status == TelegramUserStatus.Admin ? "Админ" : "Игрок",
+                IsAllowed = all || allowed.Contains(user.Id)
+            });
+        }
+    }
+
+    public RelayCommand SelectAllTelegramUsersCommand { get; }
 
     public async Task InitializeAsync()
     {
@@ -771,6 +836,18 @@ public sealed class SettingsViewModel : ObservableObject
         s.Port = port;
         s.LevelName = levelName;
         s.ServerDisplayName = displayName;
+        if (_settingsService.ActiveProfile is { } profile)
+        {
+            profile.Name = displayName;
+            var modes = new List<string>();
+            if (UseRadmin) modes.Add("Radmin");
+            if (UseHamachi) modes.Add("Hamachi");
+            if (UsePortForward) modes.Add("PortForward");
+            profile.NetworkModes = modes;
+            profile.NetworkMode = modes.Count > 0 ? modes[0] : "None";
+            profile.NetworkName = (NetworkName ?? "").Trim();
+            profile.NetworkPassword = NetworkPassword ?? "";
+        }
         s.Motd = (Motd ?? "").Trim();
         s.MaxPlayers = maxPlayers;
         s.Difficulty = Difficulty;

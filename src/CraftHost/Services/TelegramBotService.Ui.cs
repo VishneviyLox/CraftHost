@@ -36,8 +36,25 @@ public sealed partial class TelegramBotService
         switch (action)
         {
             case "u":
-                await HandleUserCallbackAsync(token, chatId, fromId, messageId, parts.Length > 1 ? parts[1] : "menu", parts.Length > 2 ? parts[2] : "", ct).ConfigureAwait(false);
+                await HandleUserCallbackAsync(token, chatId, fromId, messageId, parts.Length > 1 ? parts[1] : "menu", parts.Length > 2 ? parts[2] : "", isAdmin, ct).ConfigureAwait(false);
                 break;
+
+            case "srv":
+                await ShowServerPickerAsync(token, chatId, fromId, messageId, isAdmin, ct).ConfigureAwait(false);
+                break;
+
+            case "srvstart" when parts.Length > 1:
+            {
+                ServerProfile? profile = _settingsService.Settings.Profiles.FirstOrDefault(p => p.Id == parts[1]);
+                if (profile == null)
+                    await EditOrSendAsync(token, chatId, messageId, "⚠️ Сервер не найден или был удалён.", BackKeyboard(), ct).ConfigureAwait(false);
+                else
+                {
+                    await EditOrSendAsync(token, chatId, messageId, $"⏳ Запускаю «{Html(profile.Name)}»…", BackKeyboard(), ct).ConfigureAwait(false);
+                    await HandleStartAsync(token, chatId, ct, profile).ConfigureAwait(false);
+                }
+                break;
+            }
 
             case "more":
                 await EditOrSendAsync(token, chatId, messageId, BuildMoreMenuText(), MoreMenuKeyboard(), ct).ConfigureAwait(false);
@@ -86,7 +103,7 @@ public sealed partial class TelegramBotService
                 break;
 
             case "say":
-                await PromptSayAsync(token, chatId, messageId, ct).ConfigureAwait(false);
+                await PromptSayAsync(token, chatId, messageId, ct, ResolveAdminActionProfile(parts.Length > 1 ? parts[1] : null, fromId) ?? GetSelectedProfile(fromId)).ConfigureAwait(false);
                 break;
 
             case "input" when parts.Length > 1 && parts[1] == "cancel":
@@ -117,12 +134,13 @@ public sealed partial class TelegramBotService
             case "menu":
             case "main":
             case "cancel":
-                await EditOrSendAsync(token, chatId, messageId, await BuildMainMenuTextAsync(ct).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, await BuildMainMenuTextAsync(ct, fromId).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
                 break;
 
             case "status":
             case "server":
-                await EditOrSendAsync(token, chatId, messageId, await BuildStatusTextAsync(ct).ConfigureAwait(false) + "\n\nВыберите действие:", ServerControlKeyboard(), ct).ConfigureAwait(false);
+                ServerProfile statusProfile = FindProfileById(parts.Length > 1 ? parts[1] : null) ?? GetSelectedProfile(fromId);
+                await EditOrSendAsync(token, chatId, messageId, await BuildStatusTextAsync(ct, true, statusProfile).ConfigureAwait(false) + "\n\nВыберите действие:", ServerControlKeyboard(GetManagerForProfile(statusProfile), TargetSuffix(statusProfile)), ct).ConfigureAwait(false);
                 break;
 
             case "resources":
@@ -168,38 +186,55 @@ public sealed partial class TelegramBotService
                 break;
 
             case "start":
-                await EditOrSendAsync(token, chatId, messageId, "⏳ Запускаю сервер…", BackKeyboard(), ct).ConfigureAwait(false);
-                await HandleStartAsync(token, chatId, ct).ConfigureAwait(false);
+            {
+                ServerProfile? target = ResolveAdminActionProfile(parts.Length > 1 ? parts[1] : null, fromId);
+                string label = target?.Name ?? _settingsService.Settings.Server.ServerDisplayName;
+                await EditOrSendAsync(token, chatId, messageId, $"⏳ Запускаю «{Html(label)}»…", BackKeyboard(), ct).ConfigureAwait(false);
+                await HandleStartAsync(token, chatId, ct, target).ConfigureAwait(false);
                 break;
+            }
 
             case "stop":
+            {
+                ServerProfile? target = ResolveAdminActionProfile(parts.Length > 1 ? parts[1] : null, fromId);
+                string extra = target == null ? "" : $"\n🏷 <b>{Html(target.Name)}</b> (порт {target.Settings.Port})\n";
                 await EditOrSendAsync(token, chatId, messageId,
-                    "⚠️ <b>Остановить сервер?</b>\n\nИгроки будут отключены, мир сохранится. Сервер можно снова запустить из меню.",
-                    ConfirmKeyboardTo("stop_yes", "menu"), ct).ConfigureAwait(false);
+                    "⚠️ <b>Остановить сервер?</b>\n" + extra + "\nИгроки будут отключены, мир сохранится. Сервер можно снова запустить из меню.",
+                    ConfirmKeyboardTo("stop_yes" + TargetSuffix(target), "menu"), ct).ConfigureAwait(false);
                 break;
+            }
 
             case "stop_yes":
                 await EditOrSendAsync(token, chatId, messageId, "⏹ Останавливаю сервер…", BackKeyboard(), ct).ConfigureAwait(false);
-                await HandleStopAsync(token, chatId, ct, quiet: true).ConfigureAwait(false);
+                await HandleStopAsync(token, chatId, ct, quiet: true, profile: ResolveAdminActionProfile(parts.Length > 1 ? parts[1] : null, fromId)).ConfigureAwait(false);
                 break;
 
             case "restart":
+            {
+                ServerProfile? target = ResolveAdminActionProfile(parts.Length > 1 ? parts[1] : null, fromId);
+                string extra = target == null ? "" : $"\n🏷 <b>{Html(target.Name)}</b>\n";
                 await EditOrSendAsync(token, chatId, messageId,
-                    "🔄 <b>Перезапустить сервер?</b>\n\nТекущая игровая сессия будет прервана.",
-                    ConfirmKeyboardTo("restart_yes", "menu"), ct).ConfigureAwait(false);
+                    "🔄 <b>Перезапустить сервер?</b>\n" + extra + "\nТекущая игровая сессия будет прервана.",
+                    ConfirmKeyboardTo("restart_yes" + TargetSuffix(target), "menu"), ct).ConfigureAwait(false);
                 break;
+            }
 
             case "restart_yes":
                 await EditOrSendAsync(token, chatId, messageId, "🔄 Перезапускаю сервер…", BackKeyboard(), ct).ConfigureAwait(false);
-                await HandleRestartAsync(token, chatId, ct, quiet: true).ConfigureAwait(false);
+                await HandleRestartAsync(token, chatId, ct, quiet: true, profile: ResolveAdminActionProfile(parts.Length > 1 ? parts[1] : null, fromId)).ConfigureAwait(false);
                 break;
 
             case "eula_accept":
-                _settingsService.Settings.Server.EulaAccepted = true;
+            {
+                ServerProfile? target = parts.Length > 1
+                    ? _settingsService.Settings.Profiles.FirstOrDefault(p => p.Id == parts[1])
+                    : null;
+                (target?.Settings ?? _settingsService.Settings.Server).EulaAccepted = true;
                 _settingsService.Save(_settingsService.Settings);
                 await EditOrSendAsync(token, chatId, messageId, "✅ Minecraft EULA принята. Запускаю сервер…", BackKeyboard(), ct).ConfigureAwait(false);
-                await HandleStartAsync(token, chatId, ct).ConfigureAwait(false);
+                await HandleStartAsync(token, chatId, ct, target).ConfigureAwait(false);
                 break;
+            }
 
             case "console":
                 await EditOrSendAsync(token, chatId, messageId, BuildConsoleText(), ConsoleKeyboard(), ct).ConfigureAwait(false);
@@ -241,7 +276,7 @@ public sealed partial class TelegramBotService
                 break;
 
             default:
-                await EditOrSendAsync(token, chatId, messageId, await BuildMainMenuTextAsync(ct).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, await BuildMainMenuTextAsync(ct, fromId).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
                 break;
         }
     }
@@ -267,7 +302,7 @@ public sealed partial class TelegramBotService
                 return;
             case "📣 Написать в игру":
                 if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
-                await PromptSayAsync(token, chatId, 0, ct).ConfigureAwait(false);
+                await PromptSayAsync(token, chatId, 0, ct, GetSelectedProfile(fromId)).ConfigureAwait(false);
                 return;
             case "📢 Уведомление":
                 if (!isAdmin) { await SendAccessDeniedAsync(token, chatId, fromId, ct).ConfigureAwait(false); return; }
@@ -329,34 +364,56 @@ public sealed partial class TelegramBotService
                 return;
             default:
                 if (isAdmin) await SendMenuAsync(token, chatId, ct).ConfigureAwait(false);
-                else await SendUserMenuAsync(token, chatId, ct).ConfigureAwait(false);
+                else await SendUserMenuAsync(token, chatId, ct, fromId).ConfigureAwait(false);
                 return;
         }
     }
 
-    private async Task PromptSayAsync(string token, long chatId, int messageId, CancellationToken ct)
+    private async Task PromptSayAsync(string token, long chatId, int messageId, CancellationToken ct, ServerProfile? profile = null)
     {
-        _pendingInputs[chatId] = new PendingInput { Kind = "say" };
+        ServerProfile? storedTarget = profile != null && profile.Id != _settingsService.Settings.ActiveProfileId ? profile : null;
+        _pendingInputs[chatId] = new PendingInput { Kind = "say", Data = storedTarget?.Id ?? "" };
+        string targetLine = storedTarget != null ? $"\n\n🎯 Сервер: <b>{Html(storedTarget.Name)}</b> (порт {storedTarget.Settings.Port})" : "";
         await EditOrSendAsync(token, chatId, messageId,
-            "📣 <b>Сообщение в игру</b>\n\nОтправьте текст сообщения следующим сообщением — он уйдёт в чат Minecraft от имени сервера цветным <b>[Server]</b> (цвета настраиваются в CraftHost → Настройки).",
+            "📣 <b>Сообщение в игру</b>" + targetLine + "\n\nОтправьте текст следующим сообщением — он уйдёт в чат Minecraft выбранного сервера цветным <b>[Server]</b>.",
             new object[][] { [Button("❌ Отмена", "input:cancel")] }, ct).ConfigureAwait(false);
     }
 
-    private async Task HandleUserCallbackAsync(string token, long chatId, long fromId, int messageId, string action, string subAction, CancellationToken ct)
+    private async Task HandleUserCallbackAsync(string token, long chatId, long fromId, int messageId, string action, string subAction, bool isAdmin, CancellationToken ct)
     {
+        if (GetAccessibleProfiles(fromId, isAdmin).Count == 0)
+        {
+            await SendMessageAsync(token, chatId, "⛔ Администратор не назначил вам доступный сервер. Передайте ему ваш Telegram ID.", null, ct).ConfigureAwait(false);
+            return;
+        }
         switch (action)
         {
-            case "status":
-                await EditOrSendAsync(token, chatId, messageId, await BuildStatusTextAsync(ct, forAdmin: false).ConfigureAwait(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+            case "srv" when !string.IsNullOrWhiteSpace(subAction):
+                await SelectServerInBotAsync(token, chatId, fromId, messageId, subAction, isAdmin, ct).ConfigureAwait(false);
                 break;
+            case "srv":
+                await ShowServerPickerAsync(token, chatId, fromId, messageId, isAdmin, ct).ConfigureAwait(false);
+                break;
+            case "pack" when subAction == "send":
+                await SendModpackArchiveToRequesterAsync(token, chatId, fromId, ct).ConfigureAwait(false);
+                break;
+            case "pack":
+                await ShowModpackScreenAsync(token, chatId, fromId, messageId, ct).ConfigureAwait(false);
+                break;
+            case "status":
+            {
+                ServerProfile selected = GetSelectedProfile(fromId);
+                await EditOrSendAsync(token, chatId, messageId, await BuildStatusTextAsync(ct, forAdmin: false, selected).ConfigureAwait(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                break;
+            }
             case "players":
                 await EditOrSendAsync(token, chatId, messageId, await BuildPlayersTextAsync(ct).ConfigureAwait(false), UserNavKeyboard("u:players"), ct).ConfigureAwait(false);
                 break;
             case "addresses":
-                await EditOrSendAsync(token, chatId, messageId, BuildAddressesText(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, BuildAddressesText(false, GetSelectedProfile(fromId)), UserNavKeyboard(), ct).ConfigureAwait(false);
                 break;
             case "info":
-                await EditOrSendAsync(token, chatId, messageId, BuildInfoText(false), UserNavKeyboard(), ct).ConfigureAwait(false);
+                await EditOrSendAsync(token, chatId, messageId, BuildInfoText(false, GetSelectedProfile(fromId)), UserNavKeyboard(), ct).ConfigureAwait(false);
                 break;
             case "help":
                 await EditOrSendAsync(token, chatId, messageId, BuildHelpText(false), UserNavKeyboard(), ct).ConfigureAwait(false);
@@ -365,7 +422,10 @@ public sealed partial class TelegramBotService
                 await HandleBetaCallbackAsync(token, chatId, fromId, messageId, subAction, ct).ConfigureAwait(false);
                 break;
             default:
-                await EditOrSendAsync(token, chatId, messageId, await BuildUserMenuTextAsync(ct).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
+                if (isAdmin)
+                    await EditOrSendAsync(token, chatId, messageId, await BuildMainMenuTextAsync(ct, fromId).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
+                else
+                    await EditOrSendAsync(token, chatId, messageId, await BuildUserMenuTextAsync(ct, fromId).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
                 break;
         }
     }
@@ -420,10 +480,12 @@ public sealed partial class TelegramBotService
     // Тексты экранов
     // ---------------------------------------------------------------------
 
-    private async Task<string> BuildMainMenuTextAsync(CancellationToken ct)
+    private async Task<string> BuildMainMenuTextAsync(CancellationToken ct, long userId = 0)
     {
-        ServerSettings s = _settingsService.Settings.Server;
-        ServerStatus status = _server.Status;
+        ServerProfile? targetProfile = userId > 0 ? GetSelectedProfile(userId) : null;
+        ServerSettings s = targetProfile?.Settings ?? _settingsService.Settings.Server;
+        ServerManager menuManager = GetManagerForProfile(targetProfile);
+        ServerStatus status = menuManager.Status;
         string statusLine = status switch
         {
             ServerStatus.Running => "🟢 Сервер работает",
@@ -435,9 +497,10 @@ public sealed partial class TelegramBotService
 
         var sb = new StringBuilder();
         sb.AppendLine("🎮 <b>CraftHost — панель управления</b>");
+        if (_settingsService.Settings.Profiles.Count > 1) sb.AppendLine("🎯 <b>Целевой сервер</b> (кнопка «Серверы» — сменить):");
         sb.AppendLine($"🏷 <b>{Html(s.ServerDisplayName)}</b>");
         sb.AppendLine(statusLine);
-        sb.AppendLine($"🧩 {Html(s.CoreType.ToDisplayName())} {Html(s.MinecraftVersion)} · 👥 {await GetPlayersShortTextAsync(ct).ConfigureAwait(false)}");
+        sb.AppendLine($"🧩 {Html(s.CoreType.ToDisplayName())} {Html(s.MinecraftVersion)} · 👥 {await GetPlayersShortTextAsync(ct, s, menuManager).ConfigureAwait(false)}");
         string primary = _addresses.GetRadminAddress() ?? _addresses.GetCachedPublicIp();
         sb.AppendLine($"🌐 <code>{Html(primary)}:{s.Port}</code>");
         if (IsMaintenanceActive)
@@ -451,10 +514,12 @@ public sealed partial class TelegramBotService
         return sb.ToString();
     }
 
-    private async Task<string> BuildUserMenuTextAsync(CancellationToken ct)
+    private async Task<string> BuildUserMenuTextAsync(CancellationToken ct, long userId = 0)
     {
-        ServerSettings s = _settingsService.Settings.Server;
-        ServerStatus status = _server.Status;
+        ServerProfile? selectedProfile = userId > 0 ? GetSelectedProfile(userId) : null;
+        ServerSettings s = selectedProfile?.Settings ?? _settingsService.Settings.Server;
+        ServerManager manager = GetManagerForProfile(selectedProfile);
+        ServerStatus status = manager.Status;
         string statusLine = status switch
         {
             ServerStatus.Running => "🟢 Сервер работает",
@@ -465,13 +530,14 @@ public sealed partial class TelegramBotService
         };
 
         var sb = new StringBuilder();
-        sb.AppendLine("👋 <b>Добро пожаловать!</b>");
+        string? firstName = userId > 0 ? _users?.GetUser(userId)?.FirstName : null;
+        sb.AppendLine(string.IsNullOrWhiteSpace(firstName) ? "👋 <b>Добро пожаловать!</b>" : $"👋 <b>Привет, {Html(firstName)}!</b>");
         sb.AppendLine();
-        sb.AppendLine("🎮 <b>CraftHost</b>");
+        sb.AppendLine("🎮 <b>CraftHost</b> · выбранный сервер");
         sb.AppendLine();
         sb.AppendLine($"🏷 <b>{Html(s.ServerDisplayName)}</b>");
         sb.AppendLine(statusLine);
-        sb.AppendLine($"🧩 {Html(s.CoreType.ToDisplayName())} {Html(s.MinecraftVersion)} · 👥 {await GetPlayersShortTextAsync(ct).ConfigureAwait(false)}");
+        sb.AppendLine($"🧩 {Html(s.CoreType.ToDisplayName())} {Html(s.MinecraftVersion)} · 👥 {await GetPlayersShortTextAsync(ct, s, manager).ConfigureAwait(false)}");
         string primary = _addresses.GetRadminAddress() ?? _addresses.GetHamachiAddress() ?? _addresses.GetCachedPublicIp();
         sb.AppendLine($"🌐 <code>{Html(primary)}:{s.Port}</code>");
         if (IsMaintenanceActive)
@@ -493,8 +559,8 @@ public sealed partial class TelegramBotService
     [
         [Button("📊 Статус", "status"), Button("👥 Игроки", "players"), Button("🖥 Ресурсы", "resources")],
         [Button("▶️ Запустить", "start"), Button("⏹ Остановить", "stop"), Button("🔄 Перезапустить", "restart")],
-        [Button("📣 В игру", "say"), Button("📢 Уведомление", "notify"), Button("📂 Ещё", "more")],
-        [Button("⚙️ Настройки", "settings"), Button("❓ Помощь", "help")]
+        [Button("🖥 Серверы", "srv"), Button("📣 В игру", "say"), Button("📂 Ещё", "more")],
+        [Button("📢 Уведомление", "notify"), Button("⚙️ Настройки", "settings"), Button("❓ Помощь", "help")]
     ];
 
     private static object[][] MoreMenuKeyboard() =>
@@ -508,7 +574,8 @@ public sealed partial class TelegramBotService
     private static object[][] UserMenuKeyboard() =>
     [
         [Button("📊 Статус", "u:status"), Button("👥 Игроки", "u:players"), Button("🌐 Адреса", "u:addresses")],
-        [Button("ℹ️ О сервере", "u:info"), Button("🧪 Beta-тест", "u:beta"), Button("❓ Помощь", "u:help")]
+        [Button("🖥 Серверы", "u:srv"), Button("📦 Сборка", "u:pack"), Button("ℹ️ О сервере", "u:info")],
+        [Button("🧪 Beta-тест", "u:beta"), Button("❓ Помощь", "u:help")]
     ];
 
     private static object[][] UserNavKeyboard(string refreshAction = "u:menu") =>
@@ -516,14 +583,15 @@ public sealed partial class TelegramBotService
         [Button("🔄 Обновить", refreshAction), Button("◀️ В меню", "u:menu")]
     ];
 
-    private object[][] ServerControlKeyboard()
+    private object[][] ServerControlKeyboard(ServerManager? manager = null, string suffix = "")
     {
+        manager ??= _server;
         var rows = new List<object[]>();
-        if (_server.Status is ServerStatus.Stopped or ServerStatus.Crashed)
-            rows.Add([Button("▶️ Запустить", "start")]);
+        if (manager.Status is ServerStatus.Stopped or ServerStatus.Crashed)
+            rows.Add([Button("▶️ Запустить", "start" + suffix)]);
         else
-            rows.Add([Button("⏹ Остановить", "stop")]);
-        rows.Add([Button("🔄 Обновить", "server"), Button("◀️ В меню", "menu")]);
+            rows.Add([Button("⏹ Остановить", "stop" + suffix)]);
+        rows.Add([Button("🔄 Обновить", "server" + suffix), Button("◀️ В меню", "menu")]);
         return rows.ToArray();
     }
 
@@ -652,7 +720,9 @@ public sealed partial class TelegramBotService
             }
             case "say":
             {
-                if (_server.Status != ServerStatus.Running)
+                ServerProfile? sayProfile = FindProfileById(data);
+                ServerManager sayManager = GetManagerForProfile(sayProfile);
+                if (sayManager.Status != ServerStatus.Running)
                 {
                     await SendMessageAsync(token, chatId, "⚪ Сервер не запущен — сообщение отправить нельзя.", BackKeyboard(), ct).ConfigureAwait(false);
                     return;
@@ -660,8 +730,11 @@ public sealed partial class TelegramBotService
                 if (clean.Length > 250) clean = clean[..250];
                 try
                 {
-                    await _server.SendCommandAsync("say " + clean).ConfigureAwait(false);
-                    await SendMessageAsync(token, chatId, "✅ Сообщение отправлено в чат сервера.", BackKeyboard(), ct).ConfigureAwait(false);
+                    await sayManager.SendCommandAsync("say " + clean).ConfigureAwait(false);
+                    string sentText = sayProfile != null && sayProfile.Id != _settingsService.Settings.ActiveProfileId
+                        ? $"✅ Сообщение отправлено в чат сервера «{Html(sayProfile.Name)}»."
+                        : "✅ Сообщение отправлено в чат сервера.";
+                    await SendMessageAsync(token, chatId, sentText, BackKeyboard(), ct).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {

@@ -23,6 +23,7 @@
                     <TextBlock Text="{Binding TopStatusText}" FontSize="12" Foreground="{StaticResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,12,0"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource SecondaryButton}" Command="{Binding OpenOfflineMapCommand}" Content="← Обычная карта" Margin="0,0,8,0" ToolTip="Офлайн-карта из сохранённых чанков мира — работает на любом ядре, даже Vanilla"/>
                     <Button Style="{StaticResource PrimaryButton}" Command="{Binding OpenEmbeddedCommand}" Content="Открыть карту" Margin="0,0,8,0"
                             Visibility="{Binding IsMapClosed, Converter={StaticResource BoolToVis}}"/>
                     <Button Style="{StaticResource DangerButton}" Command="{Binding CloseMapCommand}" Content="Закрыть карту" Margin="0,0,8,0"

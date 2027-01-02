@@ -51,15 +51,22 @@ public sealed class LogMessageTextBlock : TextBlock
             return;
         }
 
-        string key = entry.Level switch
-        {
-            LogLevel.Warn => "WarningBrush",
-            LogLevel.Error => "DangerBrush",
-            LogLevel.Command => "AccentBrush",
-            LogLevel.System => "SkyBrush",
-            LogLevel.ServerMessage => "ServerMessageBrush",
-            _ => "ConsoleTextBrush"
-        };
+        string? msg = entry.Message;
+        string key;
+        if (entry.Level == LogLevel.Info && msg != null && msg.Contains("joined the game", StringComparison.OrdinalIgnoreCase))
+            key = "AccentBrush"; // вход игрока — зелёный маркер
+        else if (entry.Level == LogLevel.Info && msg != null && msg.Contains("left the game", StringComparison.OrdinalIgnoreCase))
+            key = "WarningBrush"; // выход игрока — янтарный
+        else
+            key = entry.Level switch
+            {
+                LogLevel.Warn => "WarningBrush",
+                LogLevel.Error => "DangerBrush",
+                LogLevel.Command => "AccentBrush",
+                LogLevel.System => "SkyBrush",
+                LogLevel.ServerMessage => "ServerMessageBrush",
+                _ => "ConsoleTextBrush"
+            };
         Inlines.Add(new Run(entry.Message) { Foreground = BrushLookup.Get(key, Brushes.LightGray) });
     }
 }

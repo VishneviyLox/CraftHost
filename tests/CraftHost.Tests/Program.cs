@@ -1,6 +1,9 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
 using CraftHost.Infrastructure;
 using CraftHost.Models;
 using CraftHost.Services;
@@ -20,6 +23,12 @@ internal static class Program
         if (!string.IsNullOrWhiteSpace(captureDir))
         {
             await BotUiCapture.RunAsync(captureDir);
+            return 0;
+        }
+        string? appCaptureDir = Environment.GetEnvironmentVariable("CRAFTHOST_CAPTURE_APP_UI");
+        if (!string.IsNullOrWhiteSpace(appCaptureDir))
+        {
+            await AppUiCapture.RunAsync(appCaptureDir);
             return 0;
         }
         var tests = new (string Name, Func<Task> Run)[]
@@ -46,10 +55,23 @@ internal static class Program
             ("JavaLocator: поиск Java из .minecraft и рекомендация версии", TestJavaLocator),
             ("TelegramBotService: права, EULA, команды, уведомления, бэкап, остановка", TestTelegramBotEndToEnd),
             ("TelegramBotService: техобслуживание, beta-тест, ники пользователей, новые получатели", TestTelegramMaintenanceAndBeta),
+            ("Профили серверов и мастер: миграция 1.x, изоляция портов и папок", TestProfilesAndWizard),
+            ("ServerIconService: server-icon.png 64×64 из прямоугольного PNG для списка серверов Minecraft", TestServerIconPng),
+            ("Ванильная офлайн-карта .mca: регионы, палитра, игроки, кэш и изоляция серверов", VanillaMapTests.RunAsync),
+            ("ItemCatalog/ItemIcon: строгая привязка к сборке и серверу без утечек между профилями", ItemIsolationTests.RunAsync),
+            ("AppUpdateService: проверка GitHub-релиза, скачивание и верификация SHA-256", AppUpdateServiceTests.RunAsync),
+            ("Два параллельных сервера: админский target/say, адресные кнопки и подписи по спискам", MultiServerParallelBotTests.RunAsync),
+            ("ModsService: включение, выключение, метаданные и безопасное удаление", TestModsService),
+            ("ModpackService: GitHub-релизы, сохранение мира/порта, overrides и Zip Slip", TestModpackGitHubAndSafety),
+            ("ModpackService: Modrinth .mrpack, SHA-512 и client/server фильтр", TestMrpackInstall),
+            ("TelegramBotService 2.0: выбор сервера, доступ, маршрутизация уведомлений и выдача сборки", TestTelegramMultiServerAndModpack),
         };
 
+        string? onlyFilter = Environment.GetEnvironmentVariable("CRAFTHOST_TEST_FILTER");
         foreach (var (name, run) in tests)
         {
+            if (!string.IsNullOrWhiteSpace(onlyFilter) && !name.Contains(onlyFilter, StringComparison.OrdinalIgnoreCase))
+                continue;
             await RunTestAsync(name, run);
         }
 
@@ -198,6 +220,8 @@ internal static class Program
         Assert(forgePlan.Arguments[1].StartsWith("@libraries") && forgePlan.Arguments[1].EndsWith("win_args.txt"), "forge arg1: " + forgePlan.Arguments[1]);
         Assert(forgePlan.Arguments[^1] == "nogui", "forge nogui");
         Assert(!forgePlan.Arguments.Any(a => a.StartsWith("-Xmx")), "no duplicate Xmx in forge args");
+        var custom = new ServerSettings { ServerDirectory = dir, CoreType = ServerCoreType.CustomJar, JarPath = "server.jar", JavaPath = java, ProgramArguments = "nogui" };
+        Assert(new LaunchPlanBuilder().Build(custom, eulaAccepted: true).IsMinecraft, "CustomJar должен считаться Minecraft-сервером (EULA/ready-лог)");
         string jvmArgs = File.ReadAllText(Path.Combine(dir, "user_jvm_args.txt"));
         Assert(jvmArgs.Contains("-Xms1024M") && jvmArgs.Contains("-Xmx3072M") && jvmArgs.Contains("-XX:+UseG1GC") && jvmArgs.Contains("-Dfile.encoding=UTF-8") && jvmArgs.Contains("-Dsun.stdout.encoding=UTF-8"), "user_jvm_args content");
 
@@ -476,6 +500,33 @@ internal static class Program
         catch (InvalidOperationException) { rejected = true; }
         Assert(rejected, "invalid item id must be rejected");
 
+        Assert(PlayerStatisticsService.FormatCompact(1_250_000) == "1,25 млн", "format compact millions");
+        Assert(PlayerStatisticsService.FormatDistanceFromCm(28_450_000) == "284,5 км", "format km distance: " + PlayerStatisticsService.FormatDistanceFromCm(28_450_000));
+        Assert(PlayerStatisticsService.PrettifyId("tfc:rainbow_trout") == "Rainbow Trout", "prettify entity id");
+
+        // Перетаскивание предметов из списка в слоты с немедленным автосохранением в playerdata на диске.
+        using (var pmServer = new ServerManager(env.Settings, env.Paths, env.Log, new BackupService(), new LaunchPlanBuilder()))
+        {
+            using var bans = new BanService(env.Settings, pmServer);
+            var pm = new CraftHost.ViewModels.PlayersViewModel(null!, pmServer, service, bans,
+                new ItemIconService(env.Settings), new ItemCatalogService(env.Settings), new DialogService(),
+                env.Settings, new PlayerVisualService(env.Paths))
+            {
+                SelectedPlayer = player,
+                EditItemCount = "7"
+            };
+            CraftHost.ViewModels.InventorySlotViewModel targetA = pm.MainSlots[2];
+            pm.PlacePickerItemIntoSlotAsync(new CraftHost.ViewModels.ItemPickerEntry { Id = "minecraft:emerald", Name = "Изумруд" }, targetA).GetAwaiter().GetResult();
+            Assert(pm.AutoSaveCount == 1, "первый перенос из списка должен сразу выполнить автосохранение. Статус: " + pm.InventoryStatusText);
+            pm.EditItemCount = "4";
+            pm.PlacePickerItemIntoSlotAsync(new CraftHost.ViewModels.ItemPickerEntry { Id = "minecraft:bread", Name = "Хлеб" }, pm.MainSlots[6]).GetAwaiter().GetResult();
+            PlayerInventoryData afterDrops = service.LoadInventory(uuid);
+            Assert(pm.AutoSaveCount == 2 && afterDrops.Items.Any(i => i.Slot == targetA.Slot && i.Id == "minecraft:emerald" && i.Count == 7) &&
+                   afterDrops.Items.Any(i => i.Id == "minecraft:bread" && i.Count == 4),
+                "каждый перетащенный из списка предмет должен сразу сохраняться в .dat игрока без потери предыдущих. Статус: " + pm.InventoryStatusText + " | В файле: " + string.Join(", ", afterDrops.Items.Select(i => $"{i.Slot}:{i.Id}x{i.Count}")));
+            Assert(pm.IsInventoryOpen == false, "тестовая проверка не должна открывать UI");
+        }
+
         // Полное удаление игрока с сервера.
         string advDir = Path.Combine(serverDir, "world", "advancements");
         string statsDir = Path.Combine(serverDir, "world", "stats");
@@ -639,7 +690,7 @@ internal static class Program
         return Task.CompletedTask;
     }
 
-    private static Task TestItemCatalogService()
+    private static async Task TestItemCatalogService()
     {
         using var temp = new TempDir();
         var env = CreateManagerEnvironment(temp, out string serverDir, out _);
@@ -660,9 +711,10 @@ internal static class Program
             AddText("assets/testmod/models/item/metal/shield.json", "{}");
             AddText("assets/testmod/models/item/unknown_thing.json", "{}");
             AddText("assets/testmod/models/item/ore_block.json", "{}");
+            AddText("assets/testmod/models/item/test_proxy.json", "{}");
             AddText("assets/testmod/models/item/electric_jetpack.json", "{}");
             AddText("assets/testmod/models/item/electric_jetpack/0.json", "{}");
-            AddText("assets/testmod/lang/ru_ru.json", "{\"item.testmod.ruby\":\"Рубин\",\"item.testmod.ruby.tooltip\":\"Блестящий камень для крафта\",\"item.testmod.metal.shield\":\"Щит\",\"item.testmod.coke_gem\":\"Кокс\",\"block.testmod.ore_block\":\"Рудный блок\",\"item.testmod.bucket\":\"Ведро (%s)\",\"item.testmod.en.description_0\":\"Ломает кости при ударе\"}");
+            AddText("assets/testmod/lang/ru_ru.json", "{\"item.testmod.ruby\":\"Рубин\",\"item.testmod.ruby.tooltip\":\"Блестящий камень для крафта\",\"item.testmod.metal.shield\":\"Щит\",\"item.testmod.coke_gem\":\"Кокс\",\"block.testmod.ore_block\":\"Рудный блок\",\"block.testmod.no_model_block\":\"Блок без предметной модели\",\"item.testmod.bucket\":\"Ведро (%s)\",\"item.testmod.en.description_0\":\"Ломает кости при ударе\"}");
             AddText("assets/testmod/lang/en_us.json", "{\"item.testmod.only_en\":\"Only English\"}");
             AddText("assets/tfc/models/item/metal/pickaxe/bronze.json", "{}");
             AddText("assets/tfc/lang/ru_ru.json", "{\"item.tfc.metal.pickaxe.bronze\":\"Бронзовая кирка\",\"metal.tfc.bronze\":\"Бронза\",\"tfc.creative_tab.metals\":\"TFC Металлические предметы и блоки\"}");
@@ -688,12 +740,45 @@ internal static class Program
         Assert(catalog.Search("electric_jetpack", 200).Any(e => e.Id == "testmod:electric_jetpack") && !catalog.Search("electric_jetpack", 200).Any(e => e.Id == "testmod:electric_jetpack/0"), "nested model states must not become items");
         Assert(catalog.Search("only english").Any(e => e.Id == "testmod:only_en" && e.Name == "Only English"), "en_us fallback");
         Assert(catalog.Search("unknown_thing").Any(e => e.Id == "testmod:unknown_thing" && e.Name == "Unknown thing"), "pretty fallback name");
+        Assert(!catalog.Search("без предметной модели", 50).Any(e => e.Id == "testmod:no_model_block"), "block lang key без модели предмета не должен создавать предмет");
+        Assert(!catalog.Search("testmod:test_proxy", 50).Any(), "внутренние *_proxy не должны попадать в каталог");
         Assert(catalog.Search("кованое").Any(e => e.Id == "gtceu:wrought_iron_wrench" && e.Name == "Ключ (Кованое железо)"), "GTCEu dynamic tool name synthesized from material + tool lang keys");
         Assert(catalog.GetDescription("testmod:ruby") == "Блестящий камень для крафта", "item tooltip description from lang: " + catalog.GetDescription("testmod:ruby"));
         Assert(catalog.GetName("tfc:metal/pickaxe/bronze") == "Бронзовая кирка", "TFC slash-id item name from dotted lang key: " + catalog.GetName("tfc:metal/pickaxe/bronze"));
         string tfcDesc = catalog.GetDescription("tfc:metal/pickaxe/bronze");
         Assert(tfcDesc.Contains("Бронза") && tfcDesc.Contains("Кирка") && tfcDesc.Contains("TerraFirmaCraft"), "TFC tool description: " + tfcDesc);
-        return Task.CompletedTask;
+
+        // Регрессия: индекс ванильных ресурсов называется техническим ID (assetIndex.id = "19", файл 19.json), а не "<версия>.json".
+        string launcherRoot = Path.Combine(temp.Path, "FakeLauncher");
+        string verDir = Path.Combine(launcherRoot, "versions", "1.21.4");
+        Directory.CreateDirectory(verDir);
+        File.WriteAllText(Path.Combine(verDir, "1.21.4.json"), "{\"assetIndex\":{\"id\":\"19\"}}");
+        using (var fakeClientJar = ZipFile.Open(Path.Combine(verDir, "1.21.4.jar"), ZipArchiveMode.Create))
+        {
+            void AddJarEntry(string n, string body) { var e = fakeClientJar.CreateEntry(n); using var w = new StreamWriter(e.Open()); w.Write(body); }
+            AddJarEntry("assets/minecraft/items/diamond_block.json", "{}");
+            AddJarEntry("assets/minecraft/models/item/moving_piston.json", "{}");
+        }
+        const string fakeHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        string idxDir = Path.Combine(launcherRoot, "assets", "indexes");
+        Directory.CreateDirectory(idxDir);
+        File.WriteAllText(Path.Combine(idxDir, "19.json"), "{\"objects\":{\"minecraft/lang/ru_ru.json\":{\"hash\":\"" + fakeHash + "\"}}}");
+        string objDir = Path.Combine(launcherRoot, "assets", "objects", fakeHash[..2]);
+        Directory.CreateDirectory(objDir);
+        File.WriteAllText(Path.Combine(objDir, fakeHash), "{\"item.minecraft.diamond\":\"Алмаз\",\"block.minecraft.diamond_block\":\"Алмазный блок\",\"block.minecraft.moving_piston\":\"Движущийся поршень\"}");
+        string pureServerDir = Path.Combine(temp.Path, "pureVanillaServer");
+        Directory.CreateDirectory(pureServerDir);
+        string? prevRoots = Environment.GetEnvironmentVariable("CRAFTHOST_MINECRAFT_ROOTS");
+        Environment.SetEnvironmentVariable("CRAFTHOST_MINECRAFT_ROOTS", launcherRoot);
+        try
+        {
+            var vanillaCatalog = new ItemCatalogService(env.Settings);
+            var diamondHits = await vanillaCatalog.SearchForAsync("алмаз", pureServerDir, "world", "1.21.4", 100);
+            Assert(diamondHits.Any(e => e.Id == "minecraft:diamond" && e.Name == "Алмаз"), "ванильный поиск 'алмаз' по индексу assetIndex.id должен находить русское название");
+            Assert(diamondHits.Any(e => e.Id == "minecraft:diamond_block" && e.Name.Any(c => c is >= 'А' and <= 'я')), "ванильный block.* ключ должен давать предмет с русским названием");
+            Assert(!diamondHits.Concat(await vanillaCatalog.SearchForAsync("поршень", pureServerDir, "world", "1.21.4", 50)).Any(e => e.Id is "minecraft:moving_piston" or "minecraft:cave_air"), "технические блоки вроде moving_piston не должны попадать в каталог");
+        }
+        finally { Environment.SetEnvironmentVariable("CRAFTHOST_MINECRAFT_ROOTS", prevRoots); }
     }
 
     private static async Task TestBanService()
@@ -1692,6 +1777,411 @@ internal static class Program
         }
         string tail = string.Join(" | ", api.Calls.TakeLast(8).Select(c => $"{c.Method}:{(c.Text ?? c.RawBody).Replace("\n", " ")}"));
         throw new TimeoutException(error + " || последние вызовы: " + tail);
+    }
+
+    private static Task TestServerIconPng()
+    {
+        using var temp = new TempDir();
+        string serverDir = Path.Combine(temp.Path, "srv");
+        string sourcePath = Path.Combine(temp.Path, "banner.png");
+        // Создаём прямоугольную исходную картинку 200×100 с цветными краями — проверяем квадратный кроп и 64×64.
+        var visual = new System.Windows.Media.DrawingVisual();
+        using (System.Windows.Media.DrawingContext dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(System.Windows.Media.Brushes.Teal, null, new System.Windows.Rect(0, 0, 200, 100));
+            dc.DrawRectangle(System.Windows.Media.Brushes.OrangeRed, null, new System.Windows.Rect(50, 0, 100, 100));
+        }
+        var sourceBmp = new System.Windows.Media.Imaging.RenderTargetBitmap(200, 100, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        sourceBmp.Render(visual);
+        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(sourceBmp));
+        using (FileStream fs = File.Create(sourcePath)) png.Save(fs);
+
+        string output = ServerIconService.SaveAsMinecraftIcon(sourcePath, serverDir);
+        Assert(output == Path.Combine(serverDir, "server-icon.png") && File.Exists(output), "server-icon.png не записан в корень сервера");
+        using (FileStream fs = File.OpenRead(output))
+        {
+            var dec = System.Windows.Media.Imaging.BitmapDecoder.Create(fs, System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat, System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+            Assert(dec.Frames[0].PixelWidth == 64 && dec.Frames[0].PixelHeight == 64, $"размер иконки {dec.Frames[0].PixelWidth}x{dec.Frames[0].PixelHeight}, ожидалось 64x64");
+            Assert(dec.CodecInfo.MimeTypes.Contains("image/png", StringComparison.OrdinalIgnoreCase) || Path.GetExtension(output) == ".png", "не PNG");
+        }
+        Assert(ServerIconService.LoadForUi(serverDir) != null, "иконка не читается UI");
+        ServerIconService.RemoveIcon(serverDir);
+        Assert(!File.Exists(output), "иконка не удалена");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestProfilesAndWizard()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(Path.Combine(temp.Path, "appdata"), Path.Combine(temp.Path, "docs"));
+        paths.EnsureCreated();
+        var settings = new SettingsService(paths);
+        settings.Load();
+        Assert(settings.Settings.Profiles.Count == 0 && settings.Settings.Server.Port == 25565, "чистая установка должна начинаться с 0 серверов и кнопкой Добавить сервер");
+        // JSON 1.x без поля Profiles мигрирует в один активный профиль.
+        var legacyJson = new { Server = new { ServerDirectory = Path.Combine(temp.Path, "LegacySrv"), Port = 25777, ServerDisplayName = "Старый сервер" }, Telegram = new { NotificationChatIds = new long[] { 200L } } };
+        File.WriteAllText(paths.SettingsFile, JsonSerializer.Serialize(legacyJson));
+        settings.Load();
+        Assert(settings.Settings.Profiles.Count == 1 && settings.Settings.ActiveProfileId == settings.Settings.Profiles[0].Id, "JSON 1.x без Profiles не мигрировал в один профиль");
+        Assert(ReferenceEquals(settings.Settings.Server, settings.Settings.Profiles[0].Settings) && settings.Settings.Server.Port == 25777, "Server должен ссылаться на активный профиль миграции");
+        int defaultPort = settings.Settings.Server.Port;
+
+        string secondDir = Path.Combine(temp.Path, "Servers", "Second");
+        int secondPort = GetFreePort();
+        var second = new ServerProfile
+        {
+            Name = "Второй мир",
+            IconKind = "CubeOutline",
+            Settings = new ServerSettings { ServerDirectory = secondDir, Port = secondPort, MaxMemoryMb = 6144, ServerDisplayName = "Второй мир" }
+        };
+        settings.AddProfile(second, makeActive: false);
+        Assert(settings.Settings.ActiveProfileId != second.Id && settings.Settings.Server.Port == defaultPort, "неактивный профиль не должен менять текущую панель");
+        Assert(settings.SwitchProfile(second.Id), "переключение на второй профиль не выполнено");
+        Assert(settings.Settings.Server.Port == secondPort && settings.Settings.Server.ServerDirectory == secondDir, "Server не переключился на профиль 2");
+
+        var reloaded = new SettingsService(paths);
+        reloaded.Load();
+        Assert(reloaded.Settings.Profiles.Count == 2 && reloaded.Settings.ActiveProfileId == second.Id && reloaded.Settings.Server.Port == secondPort, "активный профиль не пережил перезагрузку JSON");
+        string json = File.ReadAllText(paths.SettingsFile);
+        Assert(json.Contains("\"Profiles\"") && json.Contains("\"Server\""), "в JSON должны быть и Profiles, и совместимый Server");
+
+        int free = ServerWizardViewModel.SuggestFreePort(new[] { 25565 });
+        Assert(free != 25565, "подбор порта не учёл занятый/зарезервированный порт");
+        var wizard = new ServerWizardViewModel(paths, new[] { 25565 })
+        {
+            ServerDirectory = Path.Combine(temp.Path, "Servers", "Wizard"),
+            Port = 25565,
+            SourceKind = "GitHub",
+            GitHubUrl = "не-ссылка"
+        };
+        Assert(!wizard.ValidateStep(1, out _), "мастер пропустил невалидную ссылку GitHub");
+        wizard.GitHubUrl = "https://github.com/acme/modpack";
+        wizard.Port = 25565;
+        Assert(!wizard.ValidateStep(2, out string reservedError) && reservedError.Contains("другом сервере"), "мастер не защитил порт другого профиля");
+        wizard.Port = free;
+        Assert(wizard.ValidateStep(2, out string portError), "мастер отверг свободный порт: " + portError);
+        wizard.LevelName = "bad/name";
+        Assert(!wizard.ValidateStep(3, out _), "мастер пропустил небезопасное имя мира");
+        wizard.LevelName = "custom_world";
+        wizard.MaxMemoryGb = 6;
+        wizard.MinecraftVersion = "1.21.4";
+        wizard.UseRadmin = true; wizard.UseHamachi = true; wizard.UsePortForward = true;
+        var (profile, options) = wizard.BuildResult();
+        Assert(profile.NetworkModes.Count == 3 && profile.NetworkModes.Contains("Radmin") && profile.NetworkModes.Contains("Hamachi") && profile.NetworkModes.Contains("PortForward"), "одновременное включение Radmin + Hamachi + проброса потеряно");
+        Assert(profile.Modpack.GitHubUrl == "https://github.com/acme/modpack" && profile.Settings.Port == free && profile.Settings.MaxMemoryMb == 6144 && profile.Settings.LevelName == "custom_world", "BuildResult собрал неверные настройки");
+
+        var autoFolderWizard = new ServerWizardViewModel(paths, new[] { 25565 });
+        autoFolderWizard.ServerName = "Тестовый Сервер 2027";
+        Assert(Path.GetFileName(autoFolderWizard.ServerDirectory) == "Тестовый Сервер 2027", "Папка нового сервера должна называться ровно как сервер (с пробелами): " + autoFolderWizard.ServerDirectory);
+        string customDir = Path.Combine(temp.Path, "Custom", "MyCustomPath");
+        autoFolderWizard.ServerDirectory = customDir;
+        autoFolderWizard.ServerName = "Другое Название";
+        Assert(autoFolderWizard.ServerDirectory == customDir, "Вручную выбранную папку сервера нельзя перезаписывать при смене названия");
+        return Task.CompletedTask;
+    }
+
+    private static void CreateModJar(string path, string id, string name, string version)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Create);
+        ZipArchiveEntry entry = zip.CreateEntry("fabric.mod.json");
+        using var writer = new StreamWriter(entry.Open(), Encoding.UTF8);
+        writer.Write(JsonSerializer.Serialize(new { schemaVersion = 1, id, name, version }));
+    }
+
+    private static Task TestModsService()
+    {
+        using var temp = new TempDir();
+        string serverDir = Path.Combine(temp.Path, "srv");
+        string modPath = Path.Combine(serverDir, "mods", "demo.jar");
+        CreateModJar(modPath, "demo_lib", "Demo Library", "2.5.1");
+        string broken = Path.Combine(serverDir, "mods", "broken.jar");
+        File.WriteAllText(broken, "not a zip");
+
+        var service = new ModsService();
+        IReadOnlyList<ModItem> mods = service.GetMods(serverDir);
+        Assert(mods.Count == 2, "должны быть найдены оба мода, даже битый jar");
+        ModItem demo = mods.Single(m => m.FileName == "demo.jar");
+        Assert(demo.DisplayName == "Demo Library" && demo.Version == "2.5.1" && demo.IsEnabled, "не прочитан fabric.mod.json: " + demo.DisplayName);
+
+        service.SetEnabled(demo.FilePath, false);
+        Assert(File.Exists(Path.Combine(serverDir, "mods", "demo.jar.disabled")) && !File.Exists(modPath), "мод не переименован в .jar.disabled");
+        demo = service.GetMods(serverDir).Single(m => m.FileName == "demo.jar.disabled");
+        Assert(!demo.IsEnabled, "выключенный мод помечен включённым");
+        service.SetEnabled(demo.FilePath, true);
+        Assert(File.Exists(modPath), "мод не включился обратно");
+
+        Assert(service.AddModFiles(serverDir, new[] { modPath }).Count == 1, "одноимённый мод не должен затираться при повторном добавлении");
+        service.DeleteMod(modPath);
+        Assert(!File.Exists(modPath), "мод не удалён");
+        return Task.CompletedTask;
+    }
+
+    private static byte[] BuildZipBytes(Dictionary<string, string> entries)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach ((string path, string content) in entries)
+            {
+                ZipArchiveEntry e = zip.CreateEntry(path.Replace('\\', '/'));
+                using var w = new StreamWriter(e.Open(), new UTF8Encoding(false));
+                w.Write(content);
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static void WriteZipFile(string path, Dictionary<string, string> entries) => File.WriteAllBytes(path, BuildZipBytes(entries));
+
+    private static HttpClient CreateStubClient(Dictionary<string, byte[]> routes, List<string>? requested = null)
+    {
+        var handler = new DelegateHttpHandler(request =>
+        {
+            string url = request.RequestUri!.ToString();
+            requested?.Add(url);
+            if (!routes.TryGetValue(url, out byte[]? bytes))
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("not found") };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        });
+        return new HttpClient(handler) { BaseAddress = null };
+    }
+
+    private sealed class DelegateHttpHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, HttpResponseMessage> _handler;
+        public DelegateHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) => _handler = handler;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(_handler(request));
+    }
+
+    private static async Task TestModpackGitHubAndSafety()
+    {
+        using var temp = new TempDir();
+        string serverDir = Path.Combine(temp.Path, "srv");
+        Directory.CreateDirectory(Path.Combine(serverDir, "world"));
+        File.WriteAllText(Path.Combine(serverDir, "world", "level.dat"), "ORIGINAL_WORLD");
+        File.WriteAllText(Path.Combine(serverDir, "server.properties"), "server-port=26001\nlevel-name=world\nmotd=mine\n");
+        File.WriteAllText(Path.Combine(serverDir, "eula.txt"), "eula=true");
+
+        byte[] archive = BuildZipBytes(new Dictionary<string, string>
+        {
+            ["my-pack/mods/new.jar"] = "mod-content",
+            ["my-pack/overrides/config/custom.toml"] = "enabled=true",
+            ["my-pack/world/level.dat"] = "EVIL_OVERWRITE",
+            ["my-pack/server.properties"] = "server-port=1\n",
+            ["my-pack/README.txt"] = "hello"
+        });
+        string zipPath = Path.Combine(temp.Path, "pack.zip");
+        File.WriteAllBytes(zipPath, archive);
+
+        string assetUrl = "https://github.com/acme/pack/releases/download/v2.1.0/pack-server.zip";
+        string releaseJson = JsonSerializer.Serialize(new
+        {
+            tag_name = "v2.1.0",
+            name = "Pack 2.1",
+            html_url = "https://github.com/acme/pack/releases/tag/v2.1.0",
+            zipball_url = "https://api.github.com/repos/acme/pack/zipball/v2.1.0",
+            assets = new[]
+            {
+                new { name = "pack-client.zip", browser_download_url = "https://github.com/acme/pack/releases/download/v2.1.0/pack-client.zip" },
+                new { name = "pack-server.zip", browser_download_url = assetUrl }
+            }
+        });
+        using var http = CreateStubClient(new Dictionary<string, byte[]>
+        {
+            ["https://api.github.com/repos/acme/pack/releases/latest"] = Encoding.UTF8.GetBytes(releaseJson),
+            [assetUrl] = archive
+        });
+        using var service = new ModpackService(http);
+        var source = new ModpackSourceSettings { GitHubUrl = "https://github.com/acme/pack", InstalledTag = "v2.0.0" };
+        ModpackReleaseInfo release = await service.CheckGitHubAsync(source);
+        Assert(release.Tag == "v2.1.0" && release.DownloadUrl == assetUrl && source.UpdateAvailable, "не выбран server-ассет GitHub релиза");
+        Assert(ModpackService.TryParseGitHubUrl(assetUrl, out string owner, out string repo, out _) && owner == "acme" && repo == "pack", "прямая ссылка на ассет не распарсилась");
+
+        var s = new ServerSettings { ServerDirectory = serverDir, LevelName = "world", Port = 26001 };
+        string tag = await service.DownloadAndInstallAsync(s, source);
+        Assert(tag == "v2.1.0" && source.InstalledTag == "v2.1.0" && !source.UpdateAvailable && File.Exists(source.LastArchivePath), "метаданные обновления не сохранены");
+        Assert(File.Exists(Path.Combine(serverDir, "mods", "new.jar")) && File.Exists(Path.Combine(serverDir, "config", "custom.toml")), "файлы пака и overrides не установлены");
+        Assert(File.ReadAllText(Path.Combine(serverDir, "world", "level.dat")) == "ORIGINAL_WORLD", "мир перезаписан модпаком");
+        Assert(new ServerPropertiesDocument(File.ReadAllText(Path.Combine(serverDir, "server.properties"))).GetInt("server-port", 0) == 26001, "порт из server.properties изменился");
+
+        string evilZip = Path.Combine(temp.Path, "evil.zip");
+        WriteZipFile(evilZip, new Dictionary<string, string> { ["../outside-escape.txt"] = "bad" });
+        bool rejected = false;
+        try { await service.ImportLocalArchiveAsync(evilZip, s); }
+        catch (InvalidOperationException) { rejected = true; }
+        Assert(rejected && !File.Exists(Path.Combine(temp.Path, "outside-escape.txt")), "Zip Slip не заблокирован");
+
+        File.WriteAllBytes(Path.Combine(serverDir, "mods", "client-test.jar"), Encoding.UTF8.GetBytes("jar"));
+        string clientZip = service.ExportClientPack(s);
+        using (var exported = ZipFile.OpenRead(clientZip))
+        {
+            Assert(exported.GetEntry("crafthost-pack.json") != null && exported.GetEntry("mods/new.jar") != null, "клиентский архив не содержит модов или манифеста");
+            Assert(exported.Entries.All(e => !e.FullName.StartsWith("world/", StringComparison.OrdinalIgnoreCase) && e.FullName != "server.properties"), "в клиентский архив попал мир или server.properties");
+        }
+    }
+
+    private static async Task TestMrpackInstall()
+    {
+        using var temp = new TempDir();
+        byte[] modBytes = Encoding.UTF8.GetBytes("modrinth-fabric-mod-jar");
+        string sha512 = Convert.ToHexString(SHA512.HashData(modBytes)).ToLowerInvariant();
+        byte[] forbiddenClient = Encoding.UTF8.GetBytes("CLIENT_ONLY_MOD");
+        var index = new
+        {
+            formatVersion = 1,
+            game = "minecraft",
+            versionId = "1.0.0",
+            name = "TestModrinthPack",
+            dependencies = new { minecraft = "1.20.1" },
+            files = new object[]
+            {
+                new { path = "mods/hello.jar", downloads = new[] { "https://cdn.modrinth.test/hello.jar" }, hashes = new { sha512 }, fileSize = modBytes.Length, env = new { client = "required", server = "required" } },
+                new { path = "mods/client.jar", downloads = new[] { "https://cdn.modrinth.test/client.jar" }, hashes = new { sha512 }, fileSize = 10, env = new { client = "required", server = "unsupported" } }
+            }
+        };
+        byte[] mrpackBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, true))
+            {
+                var a = zip.CreateEntry("modrinth.index.json");
+                using (var w = new StreamWriter(a.Open(), new UTF8Encoding(false))) w.Write(JsonSerializer.Serialize(index));
+                var b = zip.CreateEntry("overrides/config/mrpack.cfg");
+                using (var w = new StreamWriter(b.Open(), new UTF8Encoding(false))) w.Write("from-override=1");
+            }
+            mrpackBytes = ms.ToArray();
+        }
+        string mrpackPath = Path.Combine(temp.Path, "pack.mrpack");
+        File.WriteAllBytes(mrpackPath, mrpackBytes);
+
+        var requested = new List<string>();
+        using var http = CreateStubClient(new Dictionary<string, byte[]>
+        {
+            ["https://cdn.modrinth.test/hello.jar"] = modBytes,
+            ["https://cdn.modrinth.test/client.jar"] = forbiddenClient
+        }, requested);
+        using var service = new ModpackService(http);
+        string serverDir = Path.Combine(temp.Path, "srv");
+        var s = new ServerSettings { ServerDirectory = serverDir, LevelName = "world", Port = 26111 };
+        await service.ImportLocalArchiveAsync(mrpackPath, s);
+        Assert(File.ReadAllBytes(Path.Combine(serverDir, "mods", "hello.jar")).SequenceEqual(modBytes), "серверный мод mrpack не скачан");
+        Assert(!File.Exists(Path.Combine(serverDir, "mods", "client.jar")) && requested.All(u => !u.Contains("client.jar")), "client-only мод из mrpack попал на сервер");
+        Assert(File.Exists(Path.Combine(serverDir, "config", "mrpack.cfg")), "overrides из .mrpack не применены");
+        // Проверка зависимостей из индекса: именно fabric-loader, а не другое имя ключа.
+        string depPath = Path.Combine(temp.Path, "dep.mrpack");
+        File.WriteAllBytes(depPath, BuildZipBytes(new Dictionary<string, string>
+        {
+            ["modrinth.index.json"] = "{\"dependencies\":{\"minecraft\":\"1.21.1\",\"fabric-loader\":\"0.16.0\"},\"files\":[]}",
+            ["overrides/readme.txt"] = "ok"
+        }));
+        await service.ImportLocalArchiveAsync(depPath, s);
+        Assert(s.CoreType == ServerCoreType.Fabric && s.MinecraftVersion == "1.21.1", "из mrpack dependencies не применились версия/загрузчик Fabric");
+
+        // Битая контрольная сумма должна прерывать установку.
+        var badIndex = new { files = new[] { new { path = "mods/bad.jar", downloads = new[] { "https://cdn.modrinth.test/bad.jar" }, hashes = new { sha512 = new string('0', 128) }, env = new { server = "required" } } } };
+        string badPath = Path.Combine(temp.Path, "bad.mrpack");
+        using (var fs = File.Create(badPath))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            var e = zip.CreateEntry("modrinth.index.json");
+            using var w = new StreamWriter(e.Open());
+            w.Write(JsonSerializer.Serialize(badIndex));
+        }
+        using var badHttp = CreateStubClient(new Dictionary<string, byte[]> { ["https://cdn.modrinth.test/bad.jar"] = modBytes });
+        using var badService = new ModpackService(badHttp);
+        bool hashRejected = false;
+        try { await badService.ImportLocalArchiveAsync(badPath, s); } catch (InvalidOperationException) { hashRejected = true; }
+        Assert(hashRejected && !File.Exists(Path.Combine(serverDir, "mods", "bad.jar")), "мод с неверным SHA-512 не должен устанавливаться");
+    }
+
+    private static async Task TestTelegramMultiServerAndModpack()
+    {
+        using var temp = new TempDir();
+        var env = CreateManagerEnvironment(temp, out string serverDir, out int port);
+        Directory.CreateDirectory(Path.Combine(serverDir, "mods"));
+        File.WriteAllText(Path.Combine(serverDir, "mods", "alpha.jar"), "jar-one");
+        env.Settings.Settings.Server.ServerDirectory = serverDir;
+        env.Settings.Settings.Server.Port = port;
+        env.Settings.Settings.Server.ServerDisplayName = "Основной сервер";
+        var first = new ServerProfile { Name = "Основной сервер", Settings = env.Settings.Settings.Server, AllowedTelegramUserIds = new List<long> { 200, 201 }, MembersExplicitlyConfigured = true };
+        env.Settings.AddProfile(first, makeActive: true);
+        int secondPort = GetFreePort();
+        string secondDir = Path.Combine(temp.Path, "server-two");
+        Directory.CreateDirectory(secondDir);
+        var second = new ServerProfile
+        {
+            Name = "ТехноМир",
+            Settings = new ServerSettings { ServerDirectory = secondDir, ServerDisplayName = "ТехноМир", CoreType = ServerCoreType.Vanilla, MinecraftVersion = "1.20.1", JarPath = "server.jar", Port = secondPort, MaxMemoryMb = 4096 },
+            AllowedTelegramUserIds = new List<long> { 200 }
+        };
+        env.Settings.AddProfile(second, makeActive: false);
+        TelegramSettings tg = env.Settings.Settings.Telegram;
+        tg.Enabled = true; tg.BotToken = "123456:TEST_TOKEN"; tg.AdminIds = new List<long> { 100 };
+        tg.NotifyStartStop = true; tg.MaintenanceEnabled = false; tg.ProxyType = TelegramProxyType.None;
+        env.Settings.Save(env.Settings.Settings);
+
+        await using var fake = new FakeTelegramApi("123456:TEST_TOKEN");
+        await fake.StartAsync();
+        var backup = new BackupService();
+        using var manager = new ServerManager(env.Settings, env.Paths, env.Log, backup, new LaunchPlanBuilder());
+        using var monitor = new SystemMonitorService(() => manager.ProcessId, () => serverDir);
+        using var runtimes = new ServerRuntimeRegistry(env.Settings, env.Paths, env.Log, backup, new LaunchPlanBuilder(), manager);
+        using var modpacks = new ModpackService();
+        var users = new TelegramUserStore(env.Settings, env.Paths);
+        users.AddManual(200, "Алиса", "", "alice", hasContacted: true);
+        users.AddManual(201, "Борис", "", "boris", hasContacted: true);
+        using var bot = new TelegramBotService(env.Settings, manager, monitor, backup, new NetworkAddressResolver(), env.Log, fake.ApiBase, users: users, runtimes: runtimes, modpacks: modpacks);
+        try
+        {
+            await bot.ApplyAsync(env.Settings.Settings.Telegram);
+            await WaitUntilAsync(() => bot.Status == BotStatus.Running, TimeSpan.FromSeconds(10), "бот не подключился");
+
+            fake.EnqueueMessage(200, 200, "/start", "Алиса");
+            TelegramCall picker = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Ваши серверы"), TimeSpan.FromSeconds(8), "пользователю с несколькими серверами не показан выбор");
+            Assert(picker.ReplyMarkupHasCallback($"u:srv:{second.Id}") && picker.ReplyMarkupHasCallback($"u:srv:{first.Id}"), "в списке доступных серверов нет нужной кнопки");
+
+            fake.EnqueueMessage(201, 201, "/start", "Борис");
+            TelegramCall borisMenu = await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 201 && c.ReplyMarkupHasCallback("u:status"), TimeSpan.FromSeconds(8), "Борис с одним доступным сервером не получил меню сервера");
+            Assert(!borisMenu.ReplyMarkupHasCallback($"u:srv:{second.Id}"), "Борис видит кнопку сервера, к которому у него нет доступа");
+            fake.EnqueueCallback(201, 201, $"u:srv:{second.Id}", 777);
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 201 && (c.Text ?? "").Contains("нет доступа к этому серверу"), TimeSpan.FromSeconds(8), "не заблокирован ручной callback чужого сервера");
+
+            fake.EnqueueCallback(200, 200, $"u:srv:{second.Id}", 778);
+            await WaitUntilAsync(() => users.GetUser(200)?.SelectedServerId == second.Id, TimeSpan.FromSeconds(8), "выбранный сервер не сохранился у пользователя");
+            fake.EnqueueCallback(200, 200, "u:addresses", 779);
+            TelegramCall addressScreen = await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 200 && (c.Text ?? "").Contains("Адреса для подключения") && (c.Text ?? "").Contains(secondPort.ToString()), TimeSpan.FromSeconds(8), "экран адресов не показывает выбранный сервер 2");
+            Assert(addressScreen.Text!.Contains("ТехноМир"), "на экране адресов не указано имя сервера 2");
+
+            int borisStartsBefore = CountCalls(fake, c => c.ChatId == 201 && (c.Text ?? "").Contains("Сервер запущен!"));
+            MethodInfo notifyMethod = typeof(TelegramBotService).GetMethod("NotifyStartedAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var notifyTask = (Task)notifyMethod.Invoke(bot, new object?[] { second.Id, runtimes.GetManager(second.Id) })!;
+            await notifyTask;
+            await WaitForCallAsync(fake, c => c.Method == "sendMessage" && c.ChatId == 200 && (c.Text ?? "").Contains("Сервер запущен!") && (c.Text ?? "").Contains(secondPort.ToString()), TimeSpan.FromSeconds(8), "пользователь сервера 2 не получил уведомление о его запуске");
+            Assert(CountCalls(fake, c => c.ChatId == 201 && (c.Text ?? "").Contains("Сервер запущен!")) == borisStartsBefore, "Борис получил уведомление чужого сервера 2");
+
+            fake.EnqueueCallback(200, 200, $"u:srv:{first.Id}", 780);
+            await WaitUntilAsync(() => users.GetUser(200)?.SelectedServerId == env.Settings.Settings.ActiveProfileId, TimeSpan.FromSeconds(8), "не удалось переключить пользователя обратно на сервер 1");
+            fake.EnqueueCallback(200, 200, "u:pack", 781);
+            await WaitForCallAsync(fake, c => c.Method == "editMessageText" && c.ChatId == 200 && c.ReplyMarkupHasCallback("u:pack:send"), TimeSpan.FromSeconds(8), "экран сборки не открылся");
+            fake.EnqueueCallback(200, 200, "u:pack:send", 782);
+            TelegramCall doc = await WaitForCallAsync(fake, c => c.Method == "sendDocument" && c.ChatId == 200, TimeSpan.FromSeconds(12), "бот не отправил архив сборки запросившему игроку");
+            Assert(doc.DocumentFileName != null && doc.DocumentFileName.EndsWith("-client.zip") && fake.LastUploadedDocumentBytes != null, "sendDocument передал некорректный файл");
+            using (var ms = new MemoryStream(fake.LastUploadedDocumentBytes!))
+            using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+            {
+                string entriesList = string.Join(", ", zip.Entries.Select(e => e.FullName));
+                Assert(zip.GetEntry("mods/alpha.jar") != null && zip.GetEntry("crafthost-pack.json") != null,
+                    $"отправленный архив не содержит ожидаемых файлов. Внутри: [{entriesList}]");
+            }
+            Assert(!fake.Calls.Any(c => c.Method == "sendDocument" && c.ChatId == 201), "архив ушёл другому игроку без его запроса");
+        }
+        finally
+        {
+            try { await bot.StopAsync(); } catch { }
+        }
     }
 
     private static async Task TestCoreVersionLists()

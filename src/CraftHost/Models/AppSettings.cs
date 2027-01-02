@@ -4,9 +4,47 @@ namespace CraftHost.Models;
 
 public sealed class AppSettings
 {
+    /// <summary>Настройки активного профиля. Сохранено для совместимости с конфигурациями 1.x и существующими сервисами.</summary>
     public ServerSettings Server { get; set; } = new();
+    public List<ServerProfile> Profiles { get; set; } = new();
+    public string ActiveProfileId { get; set; } = "";
     public TelegramSettings Telegram { get; set; } = new();
     public AppPreferences Preferences { get; set; } = new();
+}
+
+public sealed class ServerProfile
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
+    public string Name { get; set; } = "Мой сервер";
+    public string Icon { get; set; } = "⛏";
+    /// <summary>Имя иконки PackIconMaterialKind для интерфейса (без эмодзи).</summary>
+    public string IconKind { get; set; } = "Server";
+    public ServerSettings Settings { get; set; } = new();
+    public ModpackSourceSettings Modpack { get; set; } = new();
+    /// <summary>None, Radmin, Hamachi, PortForward.</summary>
+    /// <summary>Legacy-режим (первый из списка NetworkModes). Сохранён для совместимости конфигов 1.x.</summary>
+    public string NetworkMode { get; set; } = "Radmin";
+    /// <summary>Одновременно включённые способы доступа: Radmin, Hamachi, PortForward. Пустой список — только локальная сеть.</summary>
+    public List<string> NetworkModes { get; set; } = new() { "Radmin" };
+    public string NetworkName { get; set; } = "";
+    public string NetworkPassword { get; set; } = "";
+    /// <summary>Игроки, прикреплённые к этому серверу (не администраторы). Игрок может быть в списках нескольких серверов.</summary>
+    public List<long> AllowedTelegramUserIds { get; set; } = new();
+    /// <summary>false — профиль мигрирован из 1.x и пока использует старый общий список получателей; true — точный список сервера (даже пустой).</summary>
+    public bool MembersExplicitlyConfigured { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+}
+
+public sealed class ModpackSourceSettings
+{
+    public string GitHubUrl { get; set; } = "";
+    public string AssetPattern { get; set; } = "";
+    public string InstalledTag { get; set; } = "";
+    public string LatestTag { get; set; } = "";
+    public bool UpdateAvailable { get; set; }
+    public DateTimeOffset? LastCheckedAt { get; set; }
+    public string LastArchivePath { get; set; } = "";
+    public string Sha256 { get; set; } = "";
 }
 
 public sealed class ServerSettings
@@ -22,6 +60,7 @@ public sealed class ServerSettings
     public string ProgramArguments { get; set; } = "nogui";
     public int Port { get; set; } = 25565;
     public string LevelName { get; set; } = "world";
+    public string LevelSeed { get; set; } = "";
     public string ServerDisplayName { get; set; } = "Мой Minecraft-сервер";
 
     public string Motd { get; set; } = "Добро пожаловать на сервер!";
@@ -115,4 +154,5 @@ public sealed class AppPreferences
     public int RamLimitGb { get; set; } = 12;
     public int DiskLimitGb { get; set; } = 50;
     public int NetworkLimitMbps { get; set; } = 50;
+    public string UpdateRepository { get; set; } = "VishneviyLox/CraftHost";
 }

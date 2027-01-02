@@ -511,15 +511,15 @@ public sealed partial class TelegramBotService
         return sb.ToString().TrimEnd();
     }
 
-    private string BuildAddressesText(bool forAdmin = true)
+    private string BuildAddressesText(bool forAdmin = true, ServerProfile? profile = null)
     {
-        ServerSettings s = _settingsService.Settings.Server;
+        ServerSettings s = profile?.Settings ?? _settingsService.Settings.Server;
         string lan = _addresses.GetLocalAddress();
         string? radmin = _addresses.GetRadminAddress();
         string? hamachi = _addresses.GetHamachiAddress();
         string publicIp = _addresses.GetCachedPublicIp();
         var sb = new StringBuilder();
-        sb.AppendLine("🌐 <b>Адреса для подключения</b>");
+        sb.AppendLine($"🌐 <b>Адреса для подключения</b> — {Html(profile?.Name ?? s.ServerDisplayName)}");
         sb.AppendLine();
         if (!string.IsNullOrWhiteSpace(radmin))
             sb.AppendLine($"🟣 <b>Radmin VPN:</b> <code>{Html(radmin)}:{s.Port}</code> — рекомендуется для друзей");
@@ -536,9 +536,9 @@ public sealed partial class TelegramBotService
         return sb.ToString().TrimEnd();
     }
 
-    private string BuildInfoText(bool forAdmin = true)
+    private string BuildInfoText(bool forAdmin = true, ServerProfile? profile = null)
     {
-        ServerSettings s = _settingsService.Settings.Server;
+        ServerSettings s = profile?.Settings ?? _settingsService.Settings.Server;
         var sb = new StringBuilder();
         sb.AppendLine("ℹ️ <b>О сервере</b>");
         sb.AppendLine();

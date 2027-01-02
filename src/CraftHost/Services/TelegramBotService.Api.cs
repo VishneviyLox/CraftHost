@@ -193,17 +193,43 @@ public sealed partial class TelegramBotService
         }
     }
 
+    private const long MaxTelegramDocumentBytes = 48L * 1024 * 1024;
+
+    private async Task SendDocumentAsync(string token, long chatId, string filePath, string caption, CancellationToken ct)
+    {
+        var fileInfo = new FileInfo(filePath);
+        if (!fileInfo.Exists) throw new InvalidOperationException("Файл архива не найден.");
+        if (fileInfo.Length > MaxTelegramDocumentBytes)
+            throw new InvalidOperationException($"Архив весит {fileInfo.Length / 1024.0 / 1024.0:0.#} МБ — больше лимита бота в 48 МБ. Выложите его в релиз GitHub и отправьте игрокам ссылку.");
+
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent(chatId.ToString(System.Globalization.CultureInfo.InvariantCulture)), "chat_id");
+        form.Add(new StringContent(caption), "caption");
+        var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var content = new StreamContent(stream);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/zip");
+        form.Add(content, "document", fileInfo.Name);
+        await SendRequestAsync(new HttpRequestMessage(HttpMethod.Post, $"{_apiBase}{token}/sendDocument") { Content = form }, _http, ct).ConfigureAwait(false);
+    }
+
     private async Task<JsonElement> CallAsync(string token, string method, object? payload, CancellationToken ct, HttpClient? http = null)
     {
         string json = payload == null ? "{}" : JsonSerializer.Serialize(payload);
         HttpClient client = http ?? _http;
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{_apiBase}{token}/{method}")
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json")
+        };
+        return await SendRequestAsync(request, client, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<JsonElement> SendRequestAsync(HttpRequestMessage request, HttpClient client, CancellationToken ct)
+    {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_apiBase}{token}/{method}")
+            using (request)
+            using (HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false))
             {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-            using HttpResponseMessage response = await client.SendAsync(request, ct).ConfigureAwait(false);
             string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
             JsonElement root;
@@ -225,6 +251,7 @@ public sealed partial class TelegramBotService
             int errorCode = root.TryGetProperty("error_code", out JsonElement codeEl) && codeEl.TryGetInt32(out int c) ? c : 0;
             string description = root.TryGetProperty("description", out JsonElement descEl) ? descEl.GetString() ?? "Неизвестная ошибка" : "Неизвестная ошибка";
             throw new TelegramApiException(description, errorCode);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

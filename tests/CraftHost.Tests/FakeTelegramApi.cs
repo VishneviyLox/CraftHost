@@ -13,6 +13,8 @@ namespace CraftHost.Tests;
 internal sealed record TelegramCall(string Method, string Token, string RawBody, JsonElement Body)
 {
     public string? Text => TryGetString("text");
+    public string? Caption => TryGetString("caption");
+    public string? DocumentFileName => Body.ValueKind == JsonValueKind.Object && Body.TryGetProperty("document_file_name", out JsonElement f) ? f.GetString() : null;
     public string? ReplyMarkup => Body.ValueKind == JsonValueKind.Object && Body.TryGetProperty("reply_markup", out JsonElement m) ? m.GetRawText() : null;
 
     public long? ChatId
@@ -137,6 +139,8 @@ internal sealed class FakeTelegramApi : IAsyncDisposable
     public string ApiBase { get; private set; } = "";
     public int Port { get; private set; }
     public IReadOnlyList<TelegramCall> Calls => _calls.ToArray();
+    public string? LastUploadedDocumentPath { get; private set; }
+    public byte[]? LastUploadedDocumentBytes { get; private set; }
 
     public FakeTelegramApi(string expectedToken)
     {
@@ -148,6 +152,34 @@ internal sealed class FakeTelegramApi : IAsyncDisposable
 
         _app.MapPost("/bot{token}/{method}", async (string token, string method, HttpContext context) =>
         {
+            if (context.Request.HasFormContentType)
+            {
+                IFormCollection form = await context.Request.ReadFormAsync(context.RequestAborted);
+                long chatId = long.TryParse(form["chat_id"].ToString(), out long parsedChat) ? parsedChat : 0;
+                IFormFile? document = form.Files.GetFile("document");
+                string fileName = document?.FileName ?? "";
+                if (document != null)
+                {
+                    // Сохраняем содержимое в памяти, чтобы тест мог проверить валидность ZIP.
+                    using var ms = new MemoryStream();
+                    await document.CopyToAsync(ms, context.RequestAborted);
+                    string dump = Path.Combine(Path.GetTempPath(), "crafthost-test-last-doc-" + Guid.NewGuid().ToString("N") + ".zip");
+                    await File.WriteAllBytesAsync(dump, ms.ToArray(), context.RequestAborted);
+                    LastUploadedDocumentPath = dump;
+                    LastUploadedDocumentBytes = ms.ToArray();
+                }
+                JsonElement formBody = JsonSerializer.SerializeToElement(new
+                {
+                    chat_id = chatId,
+                    caption = form["caption"].ToString(),
+                    document_file_name = fileName
+                });
+                _calls.Enqueue(new TelegramCall(method, token, "", formBody));
+                return string.Equals(token, _expectedToken, StringComparison.Ordinal)
+                    ? Results.Json(new { ok = true, result = new { message_id = Interlocked.Increment(ref _messageId), chat = new { id = chatId }, document = new { file_name = fileName } } })
+                    : Results.Json(new { ok = false, error_code = 401, description = "Unauthorized" });
+            }
+
             string raw = await new StreamReader(context.Request.Body, Encoding.UTF8).ReadToEndAsync();
             JsonElement body = default;
             if (!string.IsNullOrWhiteSpace(raw))
@@ -243,6 +275,7 @@ internal sealed class FakeTelegramApi : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        try { if (LastUploadedDocumentPath != null && File.Exists(LastUploadedDocumentPath)) File.Delete(LastUploadedDocumentPath); } catch { }
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));

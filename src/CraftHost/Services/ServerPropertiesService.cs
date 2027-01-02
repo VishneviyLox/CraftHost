@@ -48,6 +48,7 @@ public sealed class ServerPropertiesService
 
         doc.Set("server-port", Clamp(settings.Port, 1, 65535));
         doc.Set("level-name", string.IsNullOrWhiteSpace(settings.LevelName) ? "world" : settings.LevelName.Trim());
+        if (!string.IsNullOrWhiteSpace(settings.LevelSeed)) doc.Set("level-seed", settings.LevelSeed.Trim());
         doc.Set("motd", settings.Motd ?? "");
         doc.Set("max-players", Math.Max(1, settings.MaxPlayers));
         doc.Set("difficulty", settings.Difficulty ?? "normal");

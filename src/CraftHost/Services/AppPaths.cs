@@ -8,6 +8,8 @@ public sealed class AppPaths
     public string LogsDirectory { get; }
     public string AppLogFile { get; }
     public string DefaultServerDirectory { get; }
+    public string ServersRootDirectory { get; }
+    public string ModpackCacheDirectory { get; }
 
     public AppPaths(string? appDataRoot = null, string? documentsRoot = null)
     {
@@ -17,6 +19,8 @@ public sealed class AppPaths
         AppLogFile = Path.Combine(LogsDirectory, "crafthost.log");
         string documents = documentsRoot ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         DefaultServerDirectory = Path.Combine(documents, "CraftHost", "Server");
+        ServersRootDirectory = Path.Combine(documents, "CraftHost", "Servers");
+        ModpackCacheDirectory = Path.Combine(AppDataDirectory, "modpack-cache");
     }
 
     public void EnsureCreated()

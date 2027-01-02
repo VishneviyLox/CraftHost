@@ -7,10 +7,17 @@ namespace CraftHost.Views.Dialogs;
 public partial class DeletePlayerDialog : Window
 {
     public DeletePlayerDialog(string playerName)
+        : this($"Удалить игрока {playerName}?",
+               $"Вы действительно хотите удалить игрока {playerName}? Чтобы подтвердить, введите УДАЛИТЬ.",
+               "Будут удалены playerdata (инвентарь и характеристики), достижения, статистика, квесты, команда, а также записи в ops/whitelist/banned/usercache. Действие необратимо.")
+    { }
+
+    public DeletePlayerDialog(string title, string message, string warning)
     {
         InitializeComponent();
-        TitleText.Text = $"Удалить игрока {playerName}?";
-        MessageText.Text = $"Вы действительно хотите удалить игрока {playerName}? Чтобы подтвердить, введите УДАЛИТЬ.";
+        TitleText.Text = title;
+        MessageText.Text = message;
+        WarningText.Text = warning;
         Loaded += (_, _) => ConfirmBox.Focus();
     }
 

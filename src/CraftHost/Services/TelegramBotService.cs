@@ -34,6 +34,10 @@ public sealed partial class TelegramBotService : IDisposable
     private readonly AppLog _appLog;
     private readonly BanService? _bans;
     private readonly TelegramUserStore? _users;
+    private readonly ServerRuntimeRegistry? _runtimes;
+    private readonly ModpackService? _modpacks;
+    private readonly ConcurrentDictionary<long, string> _selectedServers = new();
+    private readonly List<(ServerManager Manager, Action<ServerStatusChangedEventArgs> Status, Action<ServerExitEventArgs> Exit, Action<string> Join, Action<string> Leave)> _secondarySubscriptions = new();
     private BlueMapService? _blueMap;
     private SchedulerService? _scheduler;
     private readonly string _apiBase;
@@ -63,7 +67,9 @@ public sealed partial class TelegramBotService : IDisposable
         public bool AwaitingTime { get; set; }
     }
     private HttpClient _http = new() { Timeout = TimeSpan.FromSeconds(45) };
+    private static readonly MinecraftPingService SharedPingService = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
+    private readonly SemaphoreSlim _applyGate = new(1, 1);
     private readonly SemaphoreSlim _maintenanceGate = new(1, 1);
     private readonly object _maintenanceSync = new();
     private readonly Timer _maintenanceTimer;
@@ -107,9 +113,13 @@ public sealed partial class TelegramBotService : IDisposable
         AppLog appLog,
         string apiBase = DefaultApiBase,
         BanService? bans = null,
-        TelegramUserStore? users = null)
+        TelegramUserStore? users = null,
+        ServerRuntimeRegistry? runtimes = null,
+        ModpackService? modpacks = null)
     {
         _settingsService = settingsService;
+        _runtimes = runtimes;
+        _modpacks = modpacks;
         _server = server;
         _monitor = monitor;
         _backupService = backupService;
@@ -127,22 +137,31 @@ public sealed partial class TelegramBotService : IDisposable
         _server.LogReceived += OnServerLogReceived;
         _backupService.BackupCreated += OnBackupCreated;
         _monitor.SnapshotUpdated += OnSnapshotUpdated;
+        if (_runtimes != null) _runtimes.RuntimeCreated += OnSecondaryRuntimeCreated;
         _maintenanceTimer = new Timer(_ => _ = CheckMaintenanceExpiryAsync(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
     }
 
     /// <summary>Применяет настройки: перезапускает long polling при необходимости.</summary>
     public async Task ApplyAsync(TelegramSettings settings)
     {
+        await _applyGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
         TelegramSettings clone = Clone(settings);
         await StopLoopInternalAsync().ConfigureAwait(false);
-        HttpClient newHttp = CreateHttpClient(clone);
-        HttpClient oldHttp = _http;
-        _http = newHttp;
-        oldHttp.Dispose();
-        _telegram = clone;
-        _acceptNotifications = clone.Enabled && !string.IsNullOrWhiteSpace(clone.BotToken);
+        // Не меняем HttpClient посреди отправки уведомления: иначе Dispose() обрывает запрос и уведомление остановки теряется.
+        await _sendLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            HttpClient newHttp = CreateHttpClient(clone);
+            HttpClient oldHttp = _http;
+            _http = newHttp;
+            _telegram = clone;
+            _acceptNotifications = clone.Enabled && !string.IsNullOrWhiteSpace(clone.BotToken);
+            oldHttp.Dispose();
+        }
+        finally { _sendLock.Release(); }
         _botUsername = null;
-        _offset = 0;
         _lastResourceAlertUtc = DateTime.MinValue;
 
         if (!_telegram.Enabled)
@@ -162,6 +181,8 @@ public sealed partial class TelegramBotService : IDisposable
         _cts = new CancellationTokenSource();
         CancellationToken token = _cts.Token;
         _loopTask = Task.Run(() => RunLoopAsync(_telegram.BotToken, token), token);
+        }
+        finally { _applyGate.Release(); }
     }
 
     public async Task StopAsync()
@@ -410,15 +431,25 @@ public sealed partial class TelegramBotService : IDisposable
         {
             case "/start":
             case "/menu":
-                if (isAdmin) await SendMenuAsync(token, chatId, ct).ConfigureAwait(false);
-                else await SendUserMenuAsync(token, chatId, ct).ConfigureAwait(false);
+                if (isAdmin)
+                {
+                    await SendMenuAsync(token, chatId, ct, fromId).ConfigureAwait(false);
+                }
+                else if (GetAccessibleProfiles(fromId, false).Count > 1 && string.IsNullOrWhiteSpace(GetSelectedServerId(fromId)))
+                {
+                    await ShowServerPickerAsync(token, chatId, fromId, 0, isAdmin: false, ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    await SendUserMenuAsync(token, chatId, ct, fromId).ConfigureAwait(false);
+                }
                 return;
             case "/help":
                 await SendMessageAsync(token, chatId, BuildHelpText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
                 return;
             case "/status":
                 await SendMessageAsync(token, chatId,
-                    await BuildStatusTextAsync(ct, isAdmin).ConfigureAwait(false) + (isAdmin ? "\n\nВыберите действие:" : ""),
+                    await BuildStatusTextAsync(ct, isAdmin, GetSelectedProfile(fromId)).ConfigureAwait(false) + (isAdmin ? "\n\nВыберите действие:" : ""),
                     isAdmin ? ServerControlKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
                 return;
             case "/players":
@@ -428,7 +459,7 @@ public sealed partial class TelegramBotService : IDisposable
             case "/address":
             case "/addresses":
             case "/ip":
-                await SendMessageAsync(token, chatId, BuildAddressesText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
+                await SendMessageAsync(token, chatId, BuildAddressesText(isAdmin, GetSelectedProfile(fromId)), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
                 return;
             case "/world":
                 await SendMessageAsync(token, chatId, BuildWorldText(isAdmin), isAdmin ? NavKeyboard() : UserNavKeyboard(), ct).ConfigureAwait(false);
@@ -605,9 +636,11 @@ public sealed partial class TelegramBotService : IDisposable
         await HandleCallbackDataAsync(token, chatId, fromId, messageId, data, isAdmin, ct).ConfigureAwait(false);
     }
 
-    private async Task HandleStartAsync(string token, long chatId, CancellationToken ct)
+    private async Task HandleStartAsync(string token, long chatId, CancellationToken ct, ServerProfile? profile = null)
     {
-        ServerStatus status = _server.Status;
+        ServerManager manager = GetManagerForProfile(profile);
+        ServerSettings targetSettings = profile?.Settings ?? _settingsService.Settings.Server;
+        ServerStatus status = manager.Status;
         if (status == ServerStatus.Running)
         {
             await SendMessageAsync(token, chatId, "🟢 Сервер уже работает.", BackKeyboard(), ct).ConfigureAwait(false);
@@ -627,16 +660,16 @@ public sealed partial class TelegramBotService : IDisposable
         await SendMessageAsync(token, chatId, "▶️ Запускаю сервер…", null, ct).ConfigureAwait(false);
         try
         {
-            await _server.StartAsync(eulaAccepted: _settingsService.Settings.Server.EulaAccepted).ConfigureAwait(false);
+            await manager.StartAsync(eulaAccepted: targetSettings.EulaAccepted).ConfigureAwait(false);
             await SendMessageAsync(token, chatId,
-                "⏳ Процесс запущен. Когда сервер будет готов принимать игроков, я пришлю адрес и порт.",
+                $"⏳ Процесс «{Html(profile?.Name ?? targetSettings.ServerDisplayName)}» запущен. Когда сервер будет готов принимать игроков, я пришлю адрес и порт.",
                 BackKeyboard(), ct).ConfigureAwait(false);
         }
         catch (EulaRequiredException)
         {
             await SendMessageAsync(token, chatId,
                 "📜 <b>Нужно принять Minecraft EULA</b>\n\nБез согласия с лицензионным соглашением Mojang сервер запустить нельзя. Нажмите кнопку ниже — это будет считаться принятием EULA.",
-                EulaKeyboard(), ct).ConfigureAwait(false);
+                EulaKeyboard(profile != null && profile.Id != _settingsService.Settings.ActiveProfileId ? profile.Id : null), ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -644,9 +677,10 @@ public sealed partial class TelegramBotService : IDisposable
         }
     }
 
-    private async Task HandleStopAsync(string token, long chatId, CancellationToken ct, bool quiet = false)
+    private async Task HandleStopAsync(string token, long chatId, CancellationToken ct, bool quiet = false, ServerProfile? profile = null)
     {
-        ServerStatus status = _server.Status;
+        ServerManager manager = GetManagerForProfile(profile);
+        ServerStatus status = manager.Status;
         if (status == ServerStatus.Stopped)
         {
             await SendMessageAsync(token, chatId, "⚪ Сервер уже остановлен.", BackKeyboard(), ct).ConfigureAwait(false);
@@ -669,10 +703,11 @@ public sealed partial class TelegramBotService : IDisposable
         }
         try
         {
-            await _server.StopAsync().ConfigureAwait(false);
-            if (!_telegram.NotifyStartStop)
+            await manager.StopAsync().ConfigureAwait(false);
+            if (!_settingsService.Settings.Telegram.NotifyStartStop || profile != null)
             {
-                await SendMessageAsync(token, chatId, "✅ Сервер остановлен.", BackKeyboard(), ct).ConfigureAwait(false);
+                string done = profile != null ? $"✅ Сервер «{Html(profile.Name)}» остановлен." : "✅ Сервер остановлен.";
+                await SendMessageAsync(token, chatId, done, BackKeyboard(), ct).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -681,12 +716,14 @@ public sealed partial class TelegramBotService : IDisposable
         }
     }
 
-    private async Task HandleRestartAsync(string token, long chatId, CancellationToken ct, bool quiet = false)
+    private async Task HandleRestartAsync(string token, long chatId, CancellationToken ct, bool quiet = false, ServerProfile? profile = null)
     {
-        ServerStatus status = _server.Status;
+        ServerManager manager = GetManagerForProfile(profile);
+        ServerSettings targetSettings = profile?.Settings ?? _settingsService.Settings.Server;
+        ServerStatus status = manager.Status;
         if (status is ServerStatus.Stopped or ServerStatus.Crashed)
         {
-            await HandleStartAsync(token, chatId, ct).ConfigureAwait(false);
+            await HandleStartAsync(token, chatId, ct, profile).ConfigureAwait(false);
             return;
         }
         if (status == ServerStatus.Stopping)
@@ -701,16 +738,16 @@ public sealed partial class TelegramBotService : IDisposable
         }
         try
         {
-            await _server.RestartAsync(eulaAccepted: _settingsService.Settings.Server.EulaAccepted).ConfigureAwait(false);
-            await SendMessageAsync(token, chatId, "⏳ Сервер перезапускается. Пришлю уведомление, когда он будет готов.", BackKeyboard(), ct).ConfigureAwait(false);
+            await manager.RestartAsync(eulaAccepted: targetSettings.EulaAccepted).ConfigureAwait(false);
+            await SendMessageAsync(token, chatId, $"⏳ Сервер «{Html(profile?.Name ?? targetSettings.ServerDisplayName)}» перезапускается. Пришлю уведомление, когда он будет готов.", BackKeyboard(), ct).ConfigureAwait(false);
         }
         catch (EulaRequiredException)
         {
-            await SendMessageAsync(token, chatId, "📜 Для запуска нужно принять Minecraft EULA.", EulaKeyboard(), ct).ConfigureAwait(false);
+            await SendMessageAsync(token, chatId, "📜 Для запуска нужно принять Minecraft EULA.", EulaKeyboard(profile != null && profile.Id != _settingsService.Settings.ActiveProfileId ? profile.Id : null), ct).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
-            await SendMessageAsync(token, chatId, "❌ Не удалось перезапустить сервер:\n" + Html(ex.Message), BackKeyboard(), ct).ConfigureAwait(false);
+            await SendMessageAsync(token, chatId, "❌ Ошибка перезапуска: " + Html(ex.Message), BackKeyboard(), ct).ConfigureAwait(false);
         }
     }
 
@@ -790,16 +827,16 @@ public sealed partial class TelegramBotService : IDisposable
         }
     }
 
-    private async Task SendMenuAsync(string token, long chatId, CancellationToken ct)
+    private async Task SendMenuAsync(string token, long chatId, CancellationToken ct, long userId = 0)
     {
         await RemoveReplyKeyboardAsync(token, chatId, ct).ConfigureAwait(false);
-        await SendMessageAsync(token, chatId, await BuildMainMenuTextAsync(ct).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
+        await SendMessageAsync(token, chatId, await BuildMainMenuTextAsync(ct, userId).ConfigureAwait(false), MainMenuKeyboard(), ct).ConfigureAwait(false);
     }
 
-    private async Task SendUserMenuAsync(string token, long chatId, CancellationToken ct)
+    private async Task SendUserMenuAsync(string token, long chatId, CancellationToken ct, long userId = 0)
     {
         await RemoveReplyKeyboardAsync(token, chatId, ct).ConfigureAwait(false);
-        await SendMessageAsync(token, chatId, await BuildUserMenuTextAsync(ct).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
+        await SendMessageAsync(token, chatId, await BuildUserMenuTextAsync(ct, userId).ConfigureAwait(false), UserMenuKeyboard(), ct).ConfigureAwait(false);
     }
 
     public void AttachScheduler(SchedulerService scheduler) => _scheduler = scheduler;
@@ -936,7 +973,8 @@ public sealed partial class TelegramBotService : IDisposable
                 {
                     Id = resolvedId, FirstName = first, LastName = last, Username = username,
                     Status = known.Status, HasContacted = known.HasContacted, IsBetaTester = known.IsBetaTester,
-                    AvatarFile = !string.IsNullOrWhiteSpace(avatar) ? avatar : known.AvatarFile
+                    AvatarFile = !string.IsNullOrWhiteSpace(avatar) ? avatar : known.AvatarFile,
+                    SelectedServerId = known.SelectedServerId
                 };
             }
             return new TelegramUser
@@ -1007,10 +1045,11 @@ public sealed partial class TelegramBotService : IDisposable
     // Тексты сообщений и клавиатуры
     // ---------------------------------------------------------------------
 
-    private async Task<string> BuildStatusTextAsync(CancellationToken ct, bool forAdmin = true)
+    private async Task<string> BuildStatusTextAsync(CancellationToken ct, bool forAdmin = true, ServerProfile? profile = null)
     {
-        ServerSettings s = _settingsService.Settings.Server;
-        ServerStatus status = _server.Status;
+        ServerSettings s = profile?.Settings ?? _settingsService.Settings.Server;
+        ServerManager manager = GetManagerForProfile(profile);
+        ServerStatus status = manager.Status;
         string statusLine = status switch
         {
             ServerStatus.Running => "🟢 Сервер работает",
@@ -1056,8 +1095,8 @@ public sealed partial class TelegramBotService : IDisposable
 
         if (status is ServerStatus.Running or ServerStatus.Starting)
         {
-            sb.AppendLine($"👥 <b>Игроки:</b> {await GetPlayersShortTextAsync(ct).ConfigureAwait(false)}");
-            sb.AppendLine($"⏱ <b>Аптайм:</b> {FormatUptime(DateTime.UtcNow - _server.StartedAt)}");
+            sb.AppendLine($"👥 <b>Игроки:</b> {await GetPlayersShortTextAsync(ct, s, manager).ConfigureAwait(false)}");
+            sb.AppendLine($"⏱ <b>Аптайм:</b> {FormatUptime(DateTime.UtcNow - manager.StartedAt)}");
             ResourceSnapshot? snapshot = _monitor.Latest;
             if (snapshot != null && snapshot.ServerRunning)
             {
@@ -1065,7 +1104,7 @@ public sealed partial class TelegramBotService : IDisposable
                 sb.AppendLine($"💾 <b>RAM сервера:</b> {FormatBytes(snapshot.ServerMemoryBytes)} из {s.MaxMemoryMb / 1024.0:0.#} ГБ");
             }
         }
-        else if (status == ServerStatus.Crashed && _server.LastExitCode is int code)
+        else if (status == ServerStatus.Crashed && manager.LastExitCode is int code)
         {
             sb.AppendLine($"⚠️ <b>Код выхода:</b> {code}");
         }
@@ -1073,12 +1112,13 @@ public sealed partial class TelegramBotService : IDisposable
         return sb.ToString().TrimEnd();
     }
 
-    private async Task<string> GetPlayersShortTextAsync(CancellationToken ct)
+    private async Task<string> GetPlayersShortTextAsync(CancellationToken ct, ServerSettings? settings = null, ServerManager? manager = null)
     {
-        ServerSettings s = _settingsService.Settings.Server;
-        if (_server.Status != ServerStatus.Running) return $"0/{s.MaxPlayers}";
-        ServerPingResult? ping = await new MinecraftPingService().PingAsync("127.0.0.1", s.Port, ct).ConfigureAwait(false);
-        int online = ping?.OnlinePlayers ?? _server.GetPlayerCount();
+        ServerSettings s = settings ?? _settingsService.Settings.Server;
+        ServerManager srv = manager ?? _server;
+        if (srv.Status != ServerStatus.Running) return $"0/{s.MaxPlayers}";
+        ServerPingResult? ping = await SharedPingService.PingAsync("127.0.0.1", s.Port, ct).ConfigureAwait(false);
+        int online = ping?.OnlinePlayers ?? srv.GetPlayerCount();
         int max = ping is { MaxPlayers: > 0 } ? ping.MaxPlayers : s.MaxPlayers;
         return $"{online}/{max}";
     }
@@ -1092,7 +1132,7 @@ public sealed partial class TelegramBotService : IDisposable
         List<string> known = _server.GetPlayerNames().ToList();
         if (known.Count > 0) return (known, known.Count, s.MaxPlayers);
 
-        ServerPingResult? ping = await new MinecraftPingService().PingAsync("127.0.0.1", s.Port, ct).ConfigureAwait(false);
+        ServerPingResult? ping = await SharedPingService.PingAsync("127.0.0.1", s.Port, ct).ConfigureAwait(false);
         List<string> names = new();
         foreach (string sample in ping?.SamplePlayers ?? Array.Empty<string>())
         {
@@ -1185,32 +1225,14 @@ public sealed partial class TelegramBotService : IDisposable
         return sb.ToString().TrimEnd();
     }
 
-    private static object[][] MenuKeyboard() =>
-    [
-        [Button("📊 Статус", "status"), Button("🖥 Ресурсы", "resources")],
-        [Button("▶️ Запустить", "start"), Button("⏹ Остановить", "stop")],
-        [Button("🔄 Перезапустить", "restart"), Button("💾 Бэкап", "backup")],
-        [Button("👥 Игроки", "players"), Button("📜 Логи", "logs")]
-    ];
-
-    private static object[][] StatusKeyboard() =>
-    [
-        [Button("🔄 Обновить", "status"), Button("◀️ Меню", "menu")]
-    ];
-
     private static object[][] BackKeyboard() =>
     [
         [Button("◀️ Меню", "menu")]
     ];
 
-    private static object[][] ConfirmKeyboard(string confirmData) =>
+    private static object[][] EulaKeyboard(string? profileId = null) =>
     [
-        [Button("✅ Да, подтверждаю", confirmData), Button("❌ Отмена", "menu")]
-    ];
-
-    private static object[][] EulaKeyboard() =>
-    [
-        [Button("✅ Принять EULA и запустить", "eula_accept")],
+        [Button("✅ Принять EULA и запустить", string.IsNullOrWhiteSpace(profileId) ? "eula_accept" : $"eula_accept:{profileId}")],
         [new { text = "📄 Текст Minecraft EULA", url = "https://www.minecraft.net/en-us/eula" }]
     ];
 
@@ -1231,6 +1253,14 @@ public sealed partial class TelegramBotService : IDisposable
         _server.LogReceived -= OnServerLogReceived;
         _backupService.BackupCreated -= OnBackupCreated;
         _monitor.SnapshotUpdated -= OnSnapshotUpdated;
+        if (_runtimes != null) _runtimes.RuntimeCreated -= OnSecondaryRuntimeCreated;
+        foreach ((ServerManager manager, var status, var exit, var join, var leave) in _secondarySubscriptions)
+        {
+            manager.StatusChanged -= status;
+            manager.ProcessExited -= exit;
+            manager.PlayerJoined -= join;
+            manager.PlayerLeft -= leave;
+        }
         try { _cts?.Cancel(); } catch { }
         _http.Dispose();
         _sendLock.Dispose();

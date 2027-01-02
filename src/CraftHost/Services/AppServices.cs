@@ -29,4 +29,11 @@ public sealed class AppServices
     public required AutoStartService AutoStart { get; init; }
     public required FirewallService Firewall { get; init; }
     public required IDialogService Dialogs { get; init; }
+    public required ServerRuntimeRegistry Runtimes { get; init; }
+    public required ModsService Mods { get; init; }
+    public required ModpackService Modpacks { get; init; }
+    public required ServerProvisioningService Provisioning { get; init; }
+    public required AppUpdateService AppUpdate { get; init; }
+    private VanillaMapService? _vanillaMaps;
+    public VanillaMapService VanillaMaps => _vanillaMaps ??= new VanillaMapService();
 }

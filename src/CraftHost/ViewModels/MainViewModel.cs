@@ -14,6 +14,7 @@ public sealed class NavigationItem : ObservableObject
     public string Title { get; init; } = "";
     public string Glyph { get; init; } = "";
     public string PageKey { get; init; } = "";
+    public MahApps.Metro.IconPacks.PackIconMaterialKind IconKind { get; init; } = MahApps.Metro.IconPacks.PackIconMaterialKind.CircleOutline;
 
     public bool IsSelected
     {
@@ -48,18 +49,51 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public DashboardViewModel Dashboard { get; }
     public PlayersViewModel Players { get; }
     public MapViewModel Map { get; }
+    public VanillaMapViewModel VanillaMap { get; }
     public SchedulerViewModel Scheduler { get; }
     public CommandsViewModel Commands { get; }
     public SettingsViewModel Settings { get; }
     public BackupsViewModel Backups { get; }
     public TelegramViewModel Telegram { get; }
+    public ModsViewModel Mods { get; }
+    public ServersViewModel Servers { get; }
+    public ServerTelegramViewModel ServerTelegram { get; }
 
     public ObservableCollection<NavigationItem> NavigationItems { get; } = new();
 
     public object CurrentPage
     {
         get => _currentPage;
-        private set => SetProperty(ref _currentPage, value);
+        private set
+        {
+            if (!SetProperty(ref _currentPage, value)) return;
+            OnPropertyChanged(nameof(IsServerHome));
+            OnPropertyChanged(nameof(SidebarVisibility));
+            OnPropertyChanged(nameof(SidebarColumnWidth));
+        }
+    }
+    public bool IsServerHome => CurrentPage is ServersViewModel;
+
+    public void OpenOfflineMap()
+    {
+        CurrentPage = VanillaMap;
+        foreach (NavigationItem item in NavigationItems) item.IsSelected = item.PageKey == "map";
+        VanillaMap.OnNavigatedTo();
+    }
+
+    public void OpenBlueMapPage()
+    {
+        CurrentPage = Map;
+        foreach (NavigationItem item in NavigationItems) item.IsSelected = item.PageKey == "map";
+        Map.OnNavigatedTo();
+    }
+    public Visibility SidebarVisibility => IsServerHome ? Visibility.Collapsed : Visibility.Visible;
+    public GridLength SidebarColumnWidth => IsServerHome ? new GridLength(0) : new GridLength(238);
+
+    public void OpenGlobalBotSettings()
+    {
+        Navigate("servers");
+        Servers.SelectHomeTab("telegram");
     }
 
     public ServerStatus Status
@@ -109,23 +143,28 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Dashboard = new DashboardViewModel(this, services.Monitor, _server, Console, _settingsService, services.Addresses, services.PingService, services.Firewall, _dialogs);
         Players = new PlayersViewModel(this, _server, services.Players, services.Bans, services.ItemIcons, services.ItemCatalog, _dialogs, _settingsService, services.PlayerVisuals);
         Map = new MapViewModel(this, _server, services.BlueMap, _settingsService, _dialogs);
+        VanillaMap = new VanillaMapViewModel(this, _settingsService, _server, services.VanillaMaps, _dialogs);
         Scheduler = new SchedulerViewModel(this, services.Scheduler, _dialogs);
         Commands = new CommandsViewModel(this, services.CustomCommands, _settingsService, _dialogs);
-        Settings = new SettingsViewModel(this, _settingsService, services.PropertiesService, services.JavaLocator, services.CoreDownloadService, _dialogs, services.AutoStart, _appLog);
+        Settings = new SettingsViewModel(this, _settingsService, services.PropertiesService, services.JavaLocator, services.CoreDownloadService, _dialogs, services.AutoStart, _appLog, services.TelegramUsers);
+        Mods = new ModsViewModel(this, services);
+        Servers = new ServersViewModel(this, services);
+        ServerTelegram = new ServerTelegramViewModel(this, services);
         Backups = new BackupsViewModel(this, _server, services.BackupService, _settingsService, _dialogs);
         Telegram = new TelegramViewModel(this, _settingsService, services.TelegramBot, _dialogs, services.TelegramUsers, services.BlueMap);
 
-        NavigationItems.Add(new NavigationItem { Title = "Обзор", Glyph = "\uE80F", PageKey = "dashboard", IsSelected = true });
-        NavigationItems.Add(new NavigationItem { Title = "Игроки", Glyph = "\uE716", PageKey = "players" });
-        NavigationItems.Add(new NavigationItem { Title = "Карта", Glyph = "\uE81D", PageKey = "map" });
-        NavigationItems.Add(new NavigationItem { Title = "Планировщик", Glyph = "\uE823", PageKey = "scheduler" });
-        NavigationItems.Add(new NavigationItem { Title = "Команды", Glyph = "\uE756", PageKey = "commands" });
-        NavigationItems.Add(new NavigationItem { Title = "Консоль", Glyph = "\uE756", PageKey = "console" });
-        NavigationItems.Add(new NavigationItem { Title = "Резервные копии", Glyph = "\uE81C", PageKey = "backups" });
-        NavigationItems.Add(new NavigationItem { Title = "Telegram-бот", Glyph = "\uE8BD", PageKey = "telegram" });
-        NavigationItems.Add(new NavigationItem { Title = "Настройки", Glyph = "\uE713", PageKey = "settings" });
+        NavigationItems.Add(new NavigationItem { Title = "Обзор", PageKey = "dashboard", IsSelected = true, IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.ViewDashboard });
+        NavigationItems.Add(new NavigationItem { Title = "Игроки", PageKey = "players", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.AccountGroup });
+        NavigationItems.Add(new NavigationItem { Title = "Карта", PageKey = "map", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.MapOutline });
+        NavigationItems.Add(new NavigationItem { Title = "Планировщик", PageKey = "scheduler", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.CalendarClockOutline });
+        NavigationItems.Add(new NavigationItem { Title = "Моды", PageKey = "mods", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.PuzzleOutline });
+        NavigationItems.Add(new NavigationItem { Title = "Команды", PageKey = "commands", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.Console });
+        NavigationItems.Add(new NavigationItem { Title = "Консоль", PageKey = "console", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.Console });
+        NavigationItems.Add(new NavigationItem { Title = "Резервные копии", PageKey = "backups", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.DatabaseOutline });
+        NavigationItems.Add(new NavigationItem { Title = "Telegram участники", PageKey = "telegram", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.SendCircleOutline });
+        NavigationItems.Add(new NavigationItem { Title = "Настройки", PageKey = "settings", IconKind = MahApps.Metro.IconPacks.PackIconMaterialKind.CogOutline });
 
-        _currentPage = Dashboard;
+        _currentPage = Servers;
         SelectPageCommand = new RelayCommand<string>(key => { if (key != null) Navigate(key); });
         StartServerCommand = new AsyncRelayCommand(StartServerAsync, () => !IsBusy && Status is ServerStatus.Stopped or ServerStatus.Crashed);
         StopServerCommand = new AsyncRelayCommand(StopServerAsync, () => !IsBusy && Status is ServerStatus.Running or ServerStatus.Starting);
@@ -159,14 +198,16 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     {
         object? page = key switch
         {
+            "servers" => Servers,
             "dashboard" => Dashboard,
             "players" => Players,
-            "map" => Map,
+            "map" => VanillaMap,
             "scheduler" => Scheduler,
+            "mods" => Mods,
             "commands" => Commands,
             "console" => Console,
             "backups" => Backups,
-            "telegram" => Telegram,
+            "telegram" => ServerTelegram,
             "settings" => Settings,
             _ => null
         };
@@ -180,10 +221,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             case DashboardViewModel dashboard: dashboard.OnNavigatedTo(); break;
             case PlayersViewModel players: players.OnNavigatedTo(); break;
             case MapViewModel map: map.OnNavigatedTo(); break;
+            case VanillaMapViewModel vanillaMap: vanillaMap.OnNavigatedTo(); break;
             case SchedulerViewModel scheduler: scheduler.OnNavigatedTo(); break;
             case CommandsViewModel commands: commands.OnNavigatedTo(); break;
             case ConsoleViewModel console: console.OnNavigatedTo(); break;
             case BackupsViewModel backups: backups.OnNavigatedTo(); break;
+            case ModsViewModel mods: mods.OnNavigatedTo(); break;
+            case ServerTelegramViewModel members: members.Refresh(); break;
+            case ServersViewModel servers: servers.RefreshCards(); break;
         }
     }
 
@@ -214,8 +259,26 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public async Task AfterServerSettingsSavedAsync()
     {
         RefreshSummary();
+        Servers.RefreshCards();
         Dashboard.RefreshServerInfo();
-        await Telegram.ApplyFromSettingsAsync();
+        // Серверные настройки не должны перезапускать polling/HTTP Telegram-бота (потеря уведомлений об остановке).
+        _services.ItemCatalog.Invalidate(_settingsService.Settings.Server.ServerDirectory);
+        _services.ItemIcons.Invalidate(_settingsService.Settings.Server.ServerDirectory);
+        await Task.CompletedTask;
+    }
+
+    public async Task OnActiveProfileChangedAsync(bool navigateToDashboard)
+    {
+        Settings.LoadFromSettings();
+        RefreshSummary();
+        Dashboard.RefreshServerInfo();
+        Mods.OnNavigatedTo();
+        Servers.RefreshCards();
+        ServerTelegram.Refresh();
+        _services.ItemCatalog.Invalidate(_settingsService.Settings.Server.ServerDirectory);
+        _services.ItemIcons.Invalidate(_settingsService.Settings.Server.ServerDirectory);
+        if (navigateToDashboard) Navigate("dashboard");
+        await Task.CompletedTask;
     }
 
     private async Task<bool> EnsureConfiguredAsync()
@@ -374,6 +437,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         try { _lifetimeCts.Cancel(); } catch { }
         try
         {
+            await _services.Runtimes.StopAllAsync();
             if (_server.Status is ServerStatus.Running or ServerStatus.Starting)
             {
                 await _server.StopAsync();
@@ -397,6 +461,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         Scheduler.Dispose();
         Commands.Dispose();
         Telegram.Dispose();
+        Servers.Dispose();
+        ServerTelegram.Dispose();
         _services.Bans.Dispose();
         _services.Scheduler.Dispose();
         _services.CustomCommands.Dispose();

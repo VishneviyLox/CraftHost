@@ -63,6 +63,9 @@ public partial class App : Application
             var backupService = new BackupService();
             var launchBuilder = new LaunchPlanBuilder();
             var serverManager = new ServerManager(settingsService, paths, appLog, backupService, launchBuilder);
+            var runtimes = new ServerRuntimeRegistry(settingsService, paths, appLog, backupService, launchBuilder, serverManager);
+            var modsService = new ModsService();
+            var modpackService = new ModpackService();
             var monitor = new SystemMonitorService(() => serverManager.ProcessId, () => settingsService.Settings.Server.ServerDirectory);
             var addresses = new NetworkAddressResolver();
             var pingService = new MinecraftPingService();
@@ -73,7 +76,7 @@ public partial class App : Application
             var customCommands = new CustomCommandService(settingsService, serverManager, paths);
             customCommands.Regenerate();
             var playerVisuals = new PlayerVisualService(paths);
-            var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog, bans: banService, users: telegramUsers);
+            var telegramBot = new TelegramBotService(settingsService, serverManager, monitor, backupService, addresses, appLog, bans: banService, users: telegramUsers, runtimes: runtimes, modpacks: modpackService);
             var autoShutdown = new AutoShutdownService(settingsService, serverManager, text =>
             {
                 if (settingsService.Settings.Telegram.Enabled && settingsService.Settings.Telegram.NotifyAutoShutdown)
@@ -115,7 +118,12 @@ public partial class App : Application
                 TelegramBot = telegramBot,
                 AutoStart = autoStart,
                 Firewall = firewall,
-                Dialogs = dialogs
+                Dialogs = dialogs,
+                Runtimes = runtimes,
+                Mods = modsService,
+                Modpacks = modpackService,
+                Provisioning = new ServerProvisioningService(coreDownloadService, modpackService, propertiesService, javaLocator),
+                AppUpdate = new AppUpdateService()
             };
 
             ViewModel = new MainViewModel(Services);
@@ -153,6 +161,7 @@ public partial class App : Application
         try
         {
             if (ViewModel != null) await ViewModel.InitializeAsync();
+            if (ViewModel != null) _ = ViewModel.Servers.GlobalAppSettings.AutoCheckOnStartupAsync();
         }
         catch (Exception ex)
         {
@@ -294,6 +303,9 @@ public partial class App : Application
         try { ViewModel?.Dispose(); } catch { }
         try { Services?.Monitor.Dispose(); } catch { }
         try { Services?.ServerManager.Dispose(); } catch { }
+        try { Services?.Runtimes.Dispose(); } catch { }
+        try { Services?.Modpacks.Dispose(); } catch { }
+        try { Services?.AppUpdate.Dispose(); } catch { }
         try { Services?.TelegramBot.Dispose(); } catch { }
         try
         {

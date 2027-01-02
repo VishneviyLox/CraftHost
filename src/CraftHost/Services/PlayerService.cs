@@ -317,7 +317,11 @@ public sealed partial class PlayerService
         // Резервная копия исходного файла.
         string backupDir = Path.Combine(serverDir, "playerdata-backups", uuid);
         Directory.CreateDirectory(backupDir);
-        string backup = Path.Combine(backupDir, $"{DateTime.Now:yyyyMMdd-HHmmss}.dat");
+        // Миллисекунды + последовательный суффикс: быстрые перетаскивания с автосохранением идут подряд в ту же секунду.
+        string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture);
+        string backup = Path.Combine(backupDir, stamp + ".dat");
+        for (int seq = 2; File.Exists(backup) && seq < 10000; seq++)
+            backup = Path.Combine(backupDir, $"{stamp}-{seq}.dat");
         File.Copy(path, backup, overwrite: false);
 
         NbtFile.Save(path, root);

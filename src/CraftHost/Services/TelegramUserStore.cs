@@ -25,6 +25,8 @@ public sealed class TelegramUser
     public bool IsBetaTester { get; set; }
     public DateTimeOffset? LastSeen { get; set; }
     public string AvatarFile { get; set; } = "";
+    /// <summary>Выбранный в боте сервер. Игрок получает адрес и уведомления именно этого сервера.</summary>
+    public string SelectedServerId { get; set; } = "";
 
     [JsonIgnore]
     public string DisplayName
@@ -423,8 +425,22 @@ public sealed class TelegramUserStore
         HasContacted = u.HasContacted,
         IsBetaTester = u.IsBetaTester,
         LastSeen = u.LastSeen,
-        AvatarFile = u.AvatarFile
+        AvatarFile = u.AvatarFile,
+        SelectedServerId = u.SelectedServerId
     };
+
+    public bool SelectServer(long userId, string serverId)
+    {
+        lock (_sync)
+        {
+            TelegramUser? user = _users.FirstOrDefault(u => u.Id == userId);
+            if (user == null) return false;
+            user.SelectedServerId = serverId ?? "";
+            SaveLocked();
+        }
+        RaiseChanged();
+        return true;
+    }
 
     private void RaiseChanged()
     {

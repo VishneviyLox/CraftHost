@@ -109,6 +109,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
     public RelayCommand OpenConfigFolderCommand { get; }
     public RelayCommand CloseMapCommand { get; }
     public RelayCommand ToggleSettingsCommand { get; }
+    public RelayCommand OpenOfflineMapCommand { get; }
 
     public MapViewModel(MainViewModel main, ServerManager server, BlueMapService blueMap, SettingsService settings, IDialogService dialogs)
     {
@@ -130,6 +131,7 @@ public sealed class MapViewModel : ObservableObject, IDisposable
         OpenConfigFolderCommand = new RelayCommand(OpenConfigFolder);
         CloseMapCommand = new RelayCommand(CloseMap);
         ToggleSettingsCommand = new RelayCommand(() => IsSettingsOpen = !IsSettingsOpen);
+        OpenOfflineMapCommand = new RelayCommand(_main.OpenOfflineMap);
 
         _server.StatusChanged += OnServerStatusChanged;
         _server.LogReceived += OnServerLogReceived;

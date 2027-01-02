@@ -193,7 +193,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             if (!SetProperty(ref _selectedPickerItem, value)) return;
             if (_suppressPickerSelection || value == null) return;
             EditItemId = value.Id;
-            InventoryStatusText = $"Выбран предмет: {value.Name} ({value.Id}). Нажмите «Применить в слот» или «Добавить в свободный слот».";
+            InventoryStatusText = $"Выбран: {value.Name}";
         }
     }
 
@@ -251,6 +251,127 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     public string SummaryText => $"Онлайн: {OnlineCount} · Всего в мире: {TotalCount} · Забанено: {BannedCount}";
     public bool HasPlayers => Players.Count > 0;
     public string BannedListHeader => OnlyBanned ? $"ЗАБАНЕННЫЕ ИГРОКИ ({Players.Count})" : "СПИСОК ИГРОКОВ";
+
+    private readonly PlayerStatisticsService _playerStatsService = new();
+    private PlayerStatisticsViewModel? _playerStats;
+    public PlayerStatisticsViewModel? PlayerStats { get => _playerStats; private set { if (SetProperty(ref _playerStats, value)) { OnPropertyChanged(nameof(HasPlayerStats)); OnPropertyChanged(nameof(ShowPlayerStatsEmpty)); } } }
+    public bool HasPlayerStats => _playerStats?.HasData == true;
+    public bool ShowPlayerStatsEmpty => SelectedPlayer != null && _playerStats is not { HasData: true };
+
+    private bool _isPlayerStatsDetailOpen;
+    private string _playerStatsDetailTitle = "";
+    private string _playerStatsDetailSearch = "";
+    private string _playerStatsDetailSummary = "";
+    private string _statsDetailFootnote = "";
+    private string _statsDetailTab = "kills";
+    private string _statsDetailIconDir = "";
+    private string _statsDetailIconVer = "";
+    private PlayerStatisticsData? _detailData;
+    private List<PlayerStatDetailRow> _detailMaster = new();
+
+    public bool IsPlayerStatsDetailOpen { get => _isPlayerStatsDetailOpen; private set => SetProperty(ref _isPlayerStatsDetailOpen, value); }
+    public string PlayerStatsDetailTitle { get => _playerStatsDetailTitle; private set => SetProperty(ref _playerStatsDetailTitle, value); }
+    public string PlayerStatsDetailSearch { get => _playerStatsDetailSearch; set { if (SetProperty(ref _playerStatsDetailSearch, value)) ApplyStatsDetailFilter(); } }
+    public string PlayerStatsDetailSummary { get => _playerStatsDetailSummary; private set => SetProperty(ref _playerStatsDetailSummary, value); }
+    public string StatsDetailFootnote { get => _statsDetailFootnote; private set => SetProperty(ref _statsDetailFootnote, value); }
+    public string StatsDetailTab { get => _statsDetailTab; private set => SetProperty(ref _statsDetailTab, value); }
+    public ObservableCollection<PlayerStatDetailRow> PlayerStatsDetailRows { get; } = new();
+
+    public RelayCommand OpenPlayerStatsDetailCommand { get; }
+    public RelayCommand ClosePlayerStatsDetailCommand { get; }
+    public RelayCommand<string> SelectStatsDetailTabCommand { get; }
+
+    private void OpenPlayerStatsDetail()
+    {
+        if (SelectedPlayer == null) return;
+        ServerSettings s = _settingsService.Settings.Server;
+        _detailData = _playerStatsService.Load(s.ServerDirectory, s.LevelName, SelectedPlayer.Uuid);
+        _statsDetailIconDir = s.ServerDirectory;
+        _statsDetailIconVer = s.MinecraftVersion;
+        PlayerStatsDetailTitle = $"Подробная статистика · {SelectedPlayer.Name}";
+        _playerStatsDetailSearch = "";
+        OnPropertyChanged(nameof(PlayerStatsDetailSearch));
+        RebuildStatsDetailMaster();
+        IsPlayerStatsDetailOpen = true;
+        _ = WarmStatsDetailIconsAsync();
+    }
+
+    private void SelectStatsDetailTab(string? tab)
+    {
+        if (string.IsNullOrWhiteSpace(tab) || _detailData == null) return;
+        StatsDetailTab = tab;
+        RebuildStatsDetailMaster();
+        _ = WarmStatsDetailIconsAsync();
+    }
+
+    private void RebuildStatsDetailMaster()
+    {
+        if (_detailData == null) { _detailMaster = new List<PlayerStatDetailRow>(); return; }
+        _detailMaster = PlayerStatDetailPresenter.BuildTabRows(_detailData, StatsDetailTab, _catalog);
+        ApplyStatsDetailFilter();
+    }
+
+    private void ApplyStatsDetailFilter()
+    {
+        string q = (_playerStatsDetailSearch ?? "").Trim().ToLowerInvariant();
+        IEnumerable<PlayerStatDetailRow> filtered = _detailMaster;
+        foreach (string token in q.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        {
+            string t = token;
+            filtered = filtered.Where(r => r.Name.ToLowerInvariant().Contains(t, StringComparison.Ordinal) ||
+                                           r.ItemId.ToLowerInvariant().Contains(t, StringComparison.Ordinal));
+        }
+        var list = filtered.ToList();
+        PlayerStatsDetailRows.Clear();
+        foreach (var r in list) PlayerStatsDetailRows.Add(r);
+
+        if (StatsDetailTab == "custom")
+            PlayerStatsDetailSummary = list.Count == _detailMaster.Count ? $"Параметров: {list.Count}" : $"Показано: {list.Count} из {_detailMaster.Count}";
+        else
+        {
+            long sum = list.Sum(r => r.RawValue);
+            string sumText = sum < 10000 ? PlayerStatisticsService.FormatExact(sum) : $"{PlayerStatisticsService.FormatCompact(sum)} ({PlayerStatisticsService.FormatExact(sum)})";
+            PlayerStatsDetailSummary = $"Сумма: {sumText} · строк: {list.Count}";
+        }
+
+        StatsDetailFootnote = StatsDetailTab switch
+        {
+            "kills" => "Игра не хранит места и координаты убийств — группировка по существам и источнику (мод).",
+            "mined" => "Счётчик mined — все сломанные блоки; сумма справа считается только по найденным строкам.",
+            "used" => "Игра считает установку блоков вместе с использованием предметов (счётчик used).",
+            "items" => "Крафт, подбор и выбрасывание — вид действия указан под названием предмета.",
+            _ => ""
+        };
+    }
+
+    private async Task WarmStatsDetailIconsAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_statsDetailIconDir)) return;
+        string dir = _statsDetailIconDir, ver = _statsDetailIconVer;
+        var targets = _detailMaster.Where(r => r.IsItemRow).ToList();
+        if (targets.Count == 0) return;
+        try { await _itemIcons.EnsureIndexForAsync(dir, false, CancellationToken.None, ver); } catch { return; }
+        await Task.Run(() =>
+        {
+            foreach (var row in targets)
+            {
+                ImageSource? img = _itemIcons.GetIconFor(row.ItemId, dir, false, ver);
+                if (img == null) continue;
+                Action set = () => row.Icon = img;
+                var d = System.Windows.Application.Current?.Dispatcher;
+                if (d != null && !d.CheckAccess()) d.BeginInvoke(set); else set();
+            }
+        });
+    }
+
+    private void LoadSelectedPlayerStats(PlayerRecord? p)
+    {
+        if (p == null || string.IsNullOrWhiteSpace(p.Uuid)) { PlayerStats = null; OnPropertyChanged(nameof(ShowPlayerStatsEmpty)); return; }
+        ServerSettings s = _settingsService.Settings.Server;
+        PlayerStatisticsData data = _playerStatsService.Load(s.ServerDirectory, s.LevelName, p.Uuid);
+        PlayerStats = PlayerStatisticsViewModel.Build(data, _catalog);
+        OnPropertyChanged(nameof(ShowPlayerStatsEmpty));
+    }
 
     public PlayerRecord? SelectedPlayer
     {
@@ -378,6 +499,9 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         CloseInventoryCommand = new RelayCommand(CloseInventory);
         SaveInventoryCommand = new AsyncRelayCommand(SaveInventoryAsync);
         SelectSlotCommand = new RelayCommand<InventorySlotViewModel>(slot => { if (slot != null) SelectSlot(slot); });
+        OpenPlayerStatsDetailCommand = new RelayCommand(OpenPlayerStatsDetail);
+        ClosePlayerStatsDetailCommand = new RelayCommand(() => IsPlayerStatsDetailOpen = false);
+        SelectStatsDetailTabCommand = new RelayCommand<string>(SelectStatsDetailTab);
         ApplySlotCommand = new RelayCommand(ApplySlot, () => SelectedSlot != null);
         ClearSlotCommand = new RelayCommand(ClearSlot, () => SelectedSlot is { HasItem: true });
         AddToFreeSlotCommand = new RelayCommand(AddToFreeSlot);
@@ -468,6 +592,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             SelectedXpLevelText = "";
             SelectedHealthText = "";
             SelectedFoodText = "";
+            LoadSelectedPlayerStats(null);
             _suppressAdminSendBlock = true;
             SelectedAdminSendBlocked = false;
             _suppressAdminSendBlock = false;
@@ -494,6 +619,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         SelectedHealthText = p.HasData ? p.Health.ToString("0.#", CultureInfo.InvariantCulture) : "—";
         SelectedFoodText = p.HasData ? p.FoodLevel.ToString() : "—";
         SelectedGameMode = p.GameType switch { 1 => "creative", 2 => "adventure", 3 => "spectator", _ => "survival" };
+        LoadSelectedPlayerStats(p);
         RefreshCommands();
     }
 
@@ -710,7 +836,7 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         else
         {
             EditItemCount = "1";
-            InventoryStatusText = $"Выбран пустой слот {slot.Slot} ({slot.SlotLabel}). Введите ID предмета и нажмите «Применить».";
+            InventoryStatusText = $"Слот {slot.Slot}: пусто";
         }
     }
 
@@ -735,12 +861,12 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     {
         if (SelectedSlot == null) return;
         if (!TryValidateEditor(out string id, out int count)) return;
-        ImageSource? icon = _itemIcons.GetIcon(id);
+        ImageSource? icon = string.IsNullOrWhiteSpace(_inventoryServerDirectory)
+            ? _itemIcons.GetIcon(id)
+            : _itemIcons.GetIconFor(id, _inventoryServerDirectory, false, _inventoryMinecraftVersion);
         SelectedSlot.SetItem(id, count, icon, _catalog.GetDescription(id), _catalog.GetName(id));
         RefreshInventoryCommands();
-        InventoryStatusText = icon != null
-            ? $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}): {SelectedSlot.DisplayName} ×{count}. Иконка взята из ресурсов сборки."
-            : $"Слот {SelectedSlot.Slot} ({SelectedSlot.SlotLabel}): {id} ×{count}. Иконка для этого ID в сборке не найдена — будет показана буква.";
+        InventoryStatusText = $"В слоте {SelectedSlot.Slot}: {SelectedSlot.DisplayName} ×{count}";
     }
 
     private void ClearSlot()
@@ -760,11 +886,16 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             InventoryStatusText = "Свободных слотов в хотбаре и инвентаре нет — выберите слот и замените предмет вручную.";
             return;
         }
-        ImageSource? icon = _itemIcons.GetIcon(id);
+        ImageSource? icon = string.IsNullOrWhiteSpace(_inventoryServerDirectory)
+            ? _itemIcons.GetIcon(id)
+            : _itemIcons.GetIconFor(id, _inventoryServerDirectory, false, _inventoryMinecraftVersion);
         free.SetItem(id, count, icon, _catalog.GetDescription(id), _catalog.GetName(id));
         SelectSlot(free);
         InventoryStatusText = $"Предмет {free.DisplayName} ×{count} добавлен в слот {free.Slot} ({free.SlotLabel}).";
     }
+
+    private string _inventoryServerDirectory = "";
+    private string _inventoryMinecraftVersion = "";
 
     private async Task OpenInventoryAsync()
     {
@@ -787,13 +918,18 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
 
         try
         {
-            _main.Notify("Загружаю иконки и каталог предметов из ресурсов сборки…", SnackbarKind.Info);
-            await _itemIcons.EnsureIndexAsync(includeClientAssets: true);
-            await Task.Run(() => _catalog.EnsureBuilt());
+            _main.Notify("Загружаю иконки и каталог предметов из ресурсов этой сборки…", SnackbarKind.Info);
+            _inventoryServerDirectory = _settingsService.Settings.Server.ServerDirectory ?? "";
+            string levelName = _settingsService.Settings.Server.LevelName;
+            string mcVersion = _settingsService.Settings.Server.MinecraftVersion;
+            _inventoryMinecraftVersion = mcVersion;
+            await Task.WhenAll(
+                _itemIcons.EnsureIndexForAsync(_inventoryServerDirectory, includeClientAssets: false, CancellationToken.None, mcVersion),
+                _catalog.EnsureBuiltForAsync(_inventoryServerDirectory, levelName, mcVersion, includeClientAssets: false));
             PlayerInventoryData data = _players.LoadInventory(SelectedPlayer.Uuid);
             // Заранее загружаем иконки в фоне (BitmapImage замораживается и безопасен для UI-потока).
             List<string> ids = data.Items.Select(i => i.Id).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-            await Task.Run(() => { foreach (string id in ids) _itemIcons.GetIcon(id); });
+            await Task.Run(() => { foreach (string id in ids) _itemIcons.GetIconFor(id, _inventoryServerDirectory, false, _inventoryMinecraftVersion); });
 
             BuildEmptyGrid();
             SelectedSlot = null;
@@ -840,19 +976,27 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         _pickerCts = cts;
         int version = ++_pickerVersion;
         string query = ItemSearchText ?? "";
-        ItemPickerHint = "Загрузка предметов…";
+        ItemPickerHint = "Загрузка…";
 
         IReadOnlyList<ItemPickerEntry> loaded;
         try
         {
+            string pinnedDir = _inventoryServerDirectory;
+            if (string.IsNullOrWhiteSpace(pinnedDir) || pinnedDir != _settingsService.Settings.Server.ServerDirectory)
+            {
+                if (IsInventoryOpen) { IsInventoryOpen = false; ItemPickerResults.Clear(); }
+                return;
+            }
+            string lvl = _settingsService.Settings.Server.LevelName;
+            string ver = _settingsService.Settings.Server.MinecraftVersion;
+            IReadOnlyList<ItemCatalogEntry> found = await _catalog.SearchForAsync(query, pinnedDir, lvl, ver, 60, cts.Token);
             loaded = await Task.Run(() =>
             {
-                IReadOnlyList<ItemCatalogEntry> found = _catalog.Search(query, 60);
                 var list = new List<ItemPickerEntry>(found.Count);
                 foreach (ItemCatalogEntry entry in found)
                 {
                     if (cts.IsCancellationRequested) break;
-                    list.Add(new ItemPickerEntry { Id = entry.Id, Name = entry.Name, Icon = _itemIcons.GetIcon(entry.Id) });
+                    list.Add(new ItemPickerEntry { Id = entry.Id, Name = entry.Name, Icon = _itemIcons.GetIconFor(entry.Id, pinnedDir, false, _inventoryMinecraftVersion) });
                 }
                 return list;
             }, cts.Token);
@@ -879,8 +1023,8 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         }
         _suppressPickerSelection = false;
         ItemPickerHint = string.IsNullOrWhiteSpace(query)
-            ? $"Показаны первые {loaded.Count} из {_catalog.TotalCount} предметов — введите название или ID для поиска"
-            : $"Найдено: {loaded.Count}{(loaded.Count >= 60 ? "+" : "")}. Нажмите на предмет, чтобы подставить его ID.";
+            ? $"Показано {loaded.Count} из {_catalog.TotalCount}"
+            : $"Найдено: {loaded.Count}{(loaded.Count >= 60 ? "+" : "")}";
     }
 
     public void SelectSlotForEdit(InventorySlotViewModel slot) => SelectSlot(slot);
@@ -957,10 +1101,15 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         _pickerCts?.Cancel();
     }
 
-    private async Task SaveInventoryAsync()
+    private readonly SemaphoreSlim _autoSaveLock = new(1, 1);
+    public int AutoSaveCount { get; private set; }
+    public bool IsAutoSaving { get => _isAutoSaving; private set => SetProperty(ref _isAutoSaving, value); }
+    private bool _isAutoSaving;
+
+    private bool TryBuildInventoryPayload(out List<InventoryItem> items, out int xp, out float health, out int food)
     {
-        if (SelectedPlayer == null) return;
-        var items = new List<InventoryItem>();
+        items = new List<InventoryItem>();
+        xp = 0; health = 20f; food = 20;
         foreach (InventorySlotViewModel slot in AllSlots)
         {
             if (!slot.HasItem) continue;
@@ -968,31 +1117,37 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
             if (!ItemIdRegex().IsMatch(id))
             {
                 InventoryStatusText = $"Некорректный ID предмета в слоте {slot.Slot}: «{slot.ItemId}».";
-                return;
+                return false;
             }
             if (slot.Count is < 1 or > 64)
             {
                 InventoryStatusText = $"Количество в слоте {slot.Slot} должно быть от 1 до 64.";
-                return;
+                return false;
             }
             items.Add(new InventoryItem { Slot = slot.Slot, Id = id, Count = slot.Count });
         }
-
-        if (!int.TryParse((InventoryXpText ?? "").Trim(), out int xp) || xp is < 0 or > 100000)
+        if (!int.TryParse((InventoryXpText ?? "").Trim(), out xp) || xp is < 0 or > 100000)
         {
             InventoryStatusText = "Уровень опыта должен быть целым числом от 0 до 100000.";
-            return;
+            return false;
         }
-        if (!float.TryParse((InventoryHealthText ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out float health) || health is < 1 or > 1024)
+        if (!float.TryParse((InventoryHealthText ?? "").Trim().Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out health) || health is < 1 or > 1024)
         {
             InventoryStatusText = "Здоровье должно быть числом от 1 до 1024 (обычно 20).";
-            return;
+            return false;
         }
-        if (!int.TryParse((InventoryFoodText ?? "").Trim(), out int food) || food is < 0 or > 20)
+        if (!int.TryParse((InventoryFoodText ?? "").Trim(), out food) || food is < 0 or > 20)
         {
-            InventoryStatusText = "Голод (foodLevel) должен быть от 0 до 20.";
-            return;
+            InventoryStatusText = "Голод должен быть целым числом от 0 до 20.";
+            return false;
         }
+        return true;
+    }
+
+    private async Task SaveInventoryAsync()
+    {
+        if (SelectedPlayer == null) return;
+        if (!TryBuildInventoryPayload(out List<InventoryItem> items, out int xp, out float health, out int food)) return;
 
         try
         {
@@ -1006,6 +1161,58 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
         {
             InventoryStatusText = "Ошибка сохранения: " + ex.Message;
             await _dialogs.AlertAsync("Не удалось сохранить инвентарь", ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Перетаскивание или двойной клик из списка предметов: ставит предмет в слот (или первый свободный) и СРАЗУ
+    /// сохраняет инвентарь в playerdata на диске, не закрывая окно. Запись сериализована семафором, а полный снимок
+    /// слотов собирается уже внутри очереди — быстрые перетаскивания подряд не затирают друг друга.
+    /// </summary>
+    public async Task PlacePickerItemIntoSlotAsync(ItemPickerEntry entry, InventorySlotViewModel? targetSlot)
+    {
+        if (entry == null) return;
+        PlayerRecord? player = SelectedPlayer;
+        if (player == null) { InventoryStatusText = "Игрок не выбран — автосохранение недоступно."; return; }
+        if (!ItemIdRegex().IsMatch(entry.Id)) { InventoryStatusText = "Некорректный ID предмета: " + entry.Id; return; }
+
+        InventorySlotViewModel? target = targetSlot ?? HotbarSlots.Concat(MainSlots).FirstOrDefault(s => !s.HasItem);
+        if (target == null)
+        {
+            InventoryStatusText = "Свободных слотов в хотбаре и инвентаре нет — выберите конкретный слот.";
+            return;
+        }
+
+        int count = int.TryParse((EditItemCount ?? "").Trim(), out int parsed) && parsed is >= 1 and <= 64 ? parsed : 1;
+        ImageSource? icon = string.IsNullOrWhiteSpace(_inventoryServerDirectory)
+            ? _itemIcons.GetIcon(entry.Id)
+            : _itemIcons.GetIconFor(entry.Id, _inventoryServerDirectory, false, _inventoryMinecraftVersion);
+        string desc = _catalog.GetDescription(entry.Id);
+        string localizedName = _catalog.GetName(entry.Id);
+        target.SetItem(entry.Id, count, icon, desc, string.IsNullOrWhiteSpace(localizedName) ? entry.Name : localizedName);
+        SelectSlot(target);
+        InventoryStatusText = $"«{entry.Name}» помещено в слот {target.Slot} — сохраняю в игре…";
+
+        await _autoSaveLock.WaitAsync();
+        IsAutoSaving = true;
+        try
+        {
+            // Снимок собираем на текущем потоке уже под блокировкой: в него входят все предыдущие быстрые дропы.
+            if (!TryBuildInventoryPayload(out List<InventoryItem> items, out int xp, out float health, out int food)) return;
+            string uuid = player.Uuid;
+            await Task.Run(() => _players.SaveInventory(uuid, items, xp, health, food)).ConfigureAwait(true);
+            AutoSaveCount++;
+            InventoryStatusText = $"Сохранено в игре: «{target.DisplayName}» ×{target.Count} в слоте {target.Slot} ({GetSlotLabel(target.Slot)}).";
+        }
+        catch (Exception ex)
+        {
+            InventoryStatusText = "Ошибка автосохранения в игре: " + ex.Message;
+            try { _main?.Notify("Не удалось сразу сохранить инвентарь в игре: " + ex.Message, SnackbarKind.Error); } catch { }
+        }
+        finally
+        {
+            IsAutoSaving = false;
+            _autoSaveLock.Release();
         }
     }
 
@@ -1024,7 +1231,19 @@ public sealed partial class PlayersViewModel : ObservableObject, IDisposable
     [GeneratedRegex(@"^[a-z0-9_.-]+:[a-z0-9_./-]+$")]
     private static partial Regex ItemIdRegex();
 
-    public void OnNavigatedTo() => Refresh();
+    public void OnNavigatedTo()
+    {
+        if (IsInventoryOpen && !string.IsNullOrWhiteSpace(_inventoryServerDirectory) &&
+            !string.Equals(_inventoryServerDirectory, _settingsService.Settings.Server.ServerDirectory, StringComparison.OrdinalIgnoreCase))
+        {
+            _pickerCts?.Cancel();
+            ItemPickerResults.Clear();
+            IsInventoryOpen = false;
+            InventoryStatusText = "Сервер переключён — старый инвентарь и чужие предметы закрыты. Откройте инвентарь игрока нужного сервера.";
+        }
+        Refresh();
+        if (SelectedPlayer != null) LoadSelectedPlayerStats(SelectedPlayer);
+    }
 
     public void Dispose()
     {

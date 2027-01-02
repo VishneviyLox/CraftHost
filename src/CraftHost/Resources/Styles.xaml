@@ -1,4 +1,5 @@
-<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+<ResourceDictionary xmlns:iconPacks="clr-namespace:MahApps.Metro.IconPacks;assembly=MahApps.Metro.IconPacks.Material"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <!-- ======================= Палитра ======================= -->
@@ -368,7 +369,7 @@
                                 <ColumnDefinition Width="*"/>
                             </Grid.ColumnDefinitions>
                             <Border x:Name="Indicator" Grid.Column="0" Width="3" Height="18" CornerRadius="2" Background="{StaticResource AccentBrush}" Visibility="Collapsed" HorizontalAlignment="Left"/>
-                            <TextBlock Grid.Column="1" Text="{TemplateBinding Tag}" FontFamily="{StaticResource IconFont}" FontSize="16" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Left" Margin="4,0,0,0"/>
+                            <iconPacks:PackIconMaterial Grid.Column="1" Kind="{Binding IconKind}" Width="18" Height="18" VerticalAlignment="Center" Foreground="{TemplateBinding Foreground}" HorizontalAlignment="Left" Margin="4,0,0,0"/>
                             <ContentPresenter Grid.Column="2" VerticalAlignment="Center" Margin="6,0,0,0" TextElement.Foreground="{TemplateBinding Foreground}"/>
                         </Grid>
                     </Border>
